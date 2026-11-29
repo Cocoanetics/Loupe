@@ -63,7 +63,7 @@ struct KeyModifierFlags: OptionSet, Sendable {
 
     private static func legacyToken(_ token: String) throws -> Self {
         switch token.trimmingCharacters(in: .whitespaces).lowercased() {
-            case "cmd", "command", "⌘": return .command
+            case "cmd", "command", "meta", "⌘": return .command
             case "shift", "⇧": return .shift
             case "alt", "opt", "option", "⌥": return .option
             case "ctrl", "control", "⌃": return .control

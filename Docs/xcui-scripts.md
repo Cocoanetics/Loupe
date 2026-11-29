@@ -122,7 +122,7 @@ Live-session targets (`@name`) use the limits of their underlying target.
 Modifier strings are a **Loupe-only compatibility form**, not reusable XCUI
 syntax: `app.typeKey("g", modifierFlags: "cmd+shift")`. String tokens are
 case-insensitive and may have surrounding spaces. Accepted aliases are
-`cmd`/`command`/`⌘`, `shift`/`⇧`, `alt`/`opt`/`option`/`⌥`,
+`cmd`/`command`/`meta`/`⌘`, `shift`/`⇧`, `alt`/`opt`/`option`/`⌥`,
 `ctrl`/`control`/`⌃`, and `fn`/`function`. The empty string sends the plain key.
 Every token is validated, so `"cmd+unknown"` and `"cmd+"` fail before a driver
 is acquired.

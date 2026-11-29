@@ -91,7 +91,7 @@ extension XCUIKeyModifierTests {
         for expression in [
             ".command", ".shift", ".option", ".alternate", ".control", ".function",
             "[.command, .shift]", "XCUIElement.KeyModifierFlags.command", "XCUIKeyModifierFlags.shift",
-            #""cmd+shift""#, #""⌘""#, #""fn""#
+            #""cmd+shift""#, #""⌘""#, #""fn""#, #""meta""#, #""meta+shift""#
         ] {
             await expectUnsupported(expression, target: "sim:booted", message: "modifier flags are unsupported on sim:")
         }
@@ -100,7 +100,7 @@ extension XCUIKeyModifierTests {
     @Test func webRejectsFunctionBeforeDriverAcquisition() async {
         for expression in [
             ".function", "[.command, .function]", "XCUIElement.KeyModifierFlags.function",
-            "XCUIKeyModifierFlags.function", #""fn""#, #""function""#, #""cmd+function""#
+            "XCUIKeyModifierFlags.function", #""fn""#, #""function""#, #""cmd+function""#, #""meta+function""#
         ] {
             await expectUnsupported(
                 expression, target: "web:https://example.com", message: "function is unsupported on web:")
@@ -114,7 +114,9 @@ extension XCUIKeyModifierTests {
             (".alternate", "option+g"), (".control", "ctrl+g"),
             ("[.control, .option, .shift, .command]", "cmd+shift+option+ctrl+g"),
             ("[XCUIKeyModifierFlags.command, .shift]", "cmd+shift+g"),
-            (#""ctrl+opt+shift+cmd""#, "cmd+shift+option+ctrl+g")
+            (#""ctrl+opt+shift+cmd""#, "cmd+shift+option+ctrl+g"),
+            (#""meta""#, "cmd+g"), (#""meta+shift""#, "cmd+shift+g"),
+            (#""shift+meta+cmd""#, "cmd+shift+g"), (#"" META ""#, "cmd+g")
         ] {
             let driver = ShortcutDriver()
             let outcome = await runner(for: driver).run(source: """
@@ -151,6 +153,9 @@ extension XCUIKeyModifierTests {
             ("web:https://example.com", ".function", "function is unsupported on web:", ""),
             ("web:https://example.com", #""cmd+fn""#, "function is unsupported on web:", ""),
             ("web:https://example.com", "[.command, .shift]", "", "cmd+shift+g"),
+            ("web:https://example.com", #""meta""#, "", "cmd+g"),
+            ("web:https://example.com", #""meta+shift""#, "", "cmd+shift+g"),
+            ("web:https://example.com", #""meta+cmd""#, "", "cmd+g"),
             ("mac:Example", ".function", "", "fn+g"), ("sim:booted", "[]", "", "g")
         ] {
             let descriptor = LiveSession.Descriptor(
