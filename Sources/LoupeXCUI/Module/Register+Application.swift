@@ -196,10 +196,9 @@ extension XCUIModule {
         for labels in ["typeKey(_:)", "typeKey(_:modifierFlags:)"] {
             interpreter.bridges["func XCUIApplication.\(labels)"] = .method { receiver, args in
                 let app = try Boxing.app(receiver, "typeKey")
-                var key = try Boxing.string(args.first ?? .void, "typeKey(_:)")
-                if args.count > 1, case .string(let modifiers) = args[1], !modifiers.isEmpty {
-                    key = "\(modifiers)+\(key)"
-                }
+                let key = try KeyModifierFlags.key(
+                    Boxing.string(args.first ?? .void, "typeKey(_:)"),
+                    modifiers: args.count > 1 ? args[1] : .array([]), target: app.target)
                 do {
                     _ = try await app.typeKey(key)
                     return .void

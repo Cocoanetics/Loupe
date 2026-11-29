@@ -29,6 +29,7 @@ public struct XCUIModule: BuiltinModule {
     }
 
     public func register(into interpreter: Interpreter) {
+        registerKeyModifierFlags(into: interpreter)
         registerApplication(into: interpreter)
         registerQueryProviders(into: interpreter)
         registerQuery(into: interpreter)
@@ -79,6 +80,13 @@ public struct XCUIModule: BuiltinModule {
         """
         XCUIElement.frame is a CGRect-shaped value with minX/minY/width/height, \
         not a real CGRect.
+        """,
+        """
+        typeKey(_:modifierFlags:) supports command, shift, option/alternate, control and function \
+        as single flags, qualified constants or flat arrays, plus Loupe-only modifier strings. \
+        Web targets reject function; simulator targets reject all nonempty modifiers. \
+        Live sessions use the modifier limits of their underlying target. \
+        Caps Lock/alphaShift, raw-value construction and general OptionSet algebra are unsupported.
         """
     ]
 }

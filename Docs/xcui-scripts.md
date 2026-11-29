@@ -88,9 +88,52 @@ that is a better guide to what matters than the header order.
 | Element types | all 82 query providers — `buttons`, `staticTexts`, `textFields`, `secureTextFields`, `collectionViews`, `menuItems`, `outlines`, `popUpButtons`, … |
 | Attributes | `exists`, `isEnabled`, `isHittable`, `isSelected`, `label`, `value`, `identifier`, `title`, `elementType`, `frame`, `debugDescription` |
 | Actions | `tap()`, `click()`, `typeText(_:)`, `swipeUp/Down/Left/Right()`, `screenshot()` |
-| Application | `XCUIApplication(bundleIdentifier:)`, `launch()`, `activate()`, `terminate()`, `state`, `launchEnvironment`, `launchArguments`, `typeKey(_:)` |
+| Application | `XCUIApplication(bundleIdentifier:)`, `launch()`, `activate()`, `terminate()`, `state`, `launchEnvironment`, `launchArguments`, `typeKey(_:)`, `typeKey(_:modifierFlags:)` |
 | Predicates | `NSPredicate(format:)` over `label`, `identifier`, `value`, `title`, `isEnabled` with `==`, `!=`, `CONTAINS`, `BEGINSWITH`, `ENDSWITH`, `MATCHES`, `[c]`, `AND`, `OR` |
 | Expectations | `XCTAssertTrue`, `XCTAssert`, `XCTAssertFalse`, `XCTAssertEqual`, `XCTAssertNotEqual`, `XCTAssertNil`, `XCTAssertNotNil`, `XCTFail`, `XCTUnwrap`, `XCTSkip` — see below |
+
+### Keyboard modifiers
+
+`typeKey(_:modifierFlags:)` accepts a single flag or a flat array of flags:
+
+```swift
+app.typeKey("g", modifierFlags: [.command, .shift]) // cmd+shift+g
+app.typeKey("g", modifierFlags: .command)           // cmd+g
+app.typeKey("g", modifierFlags: [XCUIElement.KeyModifierFlags.command, .shift])
+let command = XCUIKeyModifierFlags.command         // compatibility type spelling
+app.typeKey("g", modifierFlags: [command, .shift, command]) // deduplicated
+app.typeKey("g", modifierFlags: [])                 // plain g
+app.typeKey("g")                                    // plain g
+```
+
+On `mac:` targets, supported flags are `.command`, `.shift`, `.option` (alias `.alternate`),
+`.control` and `.function`. Loupe forwards them in the stable order
+`cmd+shift+option+ctrl+fn`, deduplicating repeats. Qualified constants may be
+stored in variables, including arrays of qualified constants; bare leading-dot
+values need argument context.
+
+`web:` targets support Command, Shift, Option/Alternate and Control, but reject
+Function. `sim:` targets reject every nonempty modifier combination because
+the simulator bridge accepts only unmodified keys. Omitted modifiers, `[]` and
+the empty string still send the plain key on both surfaces. These restrictions
+apply to every modifier spelling and are checked before driver acquisition.
+Live-session targets (`@name`) use the limits of their underlying target.
+
+Modifier strings are a **Loupe-only compatibility form**, not reusable XCUI
+syntax: `app.typeKey("g", modifierFlags: "cmd+shift")`. String tokens are
+case-insensitive and may have surrounding spaces. Accepted aliases are
+`cmd`/`command`/`meta`/`⌘`, `shift`/`⇧`, `alt`/`opt`/`option`/`⌥`,
+`ctrl`/`control`/`⌃`, and `fn`/`function`. The empty string sends the plain key.
+Every token is validated, so `"cmd+unknown"` and `"cmd+"` fail before a driver
+is acquired.
+
+`.capsLock` and `.alphaShift` are explicitly unsupported: Loupe's key parser
+cannot represent Caps Lock. Unknown flags, foreign enums, associated payloads,
+wrong types and nested arrays are rejected rather than sending an unmodified
+key. Raw-value construction and general OptionSet operations such as `union`,
+`insert` and bitwise algebra are outside this supported subset. Recorded shortcut
+delivery does not establish that a background NSOpenPanel accepts it or opens
+Go to Folder.
 
 ### Additions
 
@@ -160,9 +203,13 @@ mean a fresh page load, throwing away the state the script just navigated to.
   why they cannot be satisfied instead of quietly matching nothing.
 - `isSelected` reports focus and `isHittable` reports a non-empty enabled frame;
   XCUI computes both from a real hit test.
-- `sim:` targets can only launch, terminate, open a URL and capture — `SimDriver`
-  has no `describe`, so element queries need the XCUITest runner bridge that does
-  not exist yet.
+- Keyboard modifier flags support only the constants and flat arrays listed
+  above, plus Loupe-only strings. Web targets reject Function; simulator targets
+  reject all nonempty modifiers. Live sessions use their underlying target's
+  limits. Caps Lock/alphaShift, raw-value construction
+  and general OptionSet algebra are unsupported.
+- `sim:` targets require the XCUITest runner bridge for element queries and
+  input. Modifier shortcuts remain unsupported even with that bridge active.
 
 ### Interpreter limits
 
@@ -177,9 +224,13 @@ earlier ones have been closed.
   function: the reason `#expect` is a macro is that it reports the *source text*
   of the expression and the operand values, and a function only ever receives
   `false`.
-- ~~`.any` and other leading-dot arguments~~ — closed by
-  [#13](https://github.com/Cocoanetics/SwiftScript/pull/13);
-  `descendants(matching: .any)` now works verbatim.
+- Direct leading-dot arguments such as `descendants(matching: .any)` work via
+  [SwiftScript #13](https://github.com/Cocoanetics/SwiftScript/pull/13).
+  Leading-dot members inside array arguments to opaque bridges additionally
+  require [SwiftScript #24](https://github.com/Cocoanetics/SwiftScript/pull/24),
+  adopted at `25f998fbb1d803e44d9c1733036a01ddcd0c018b`. Loupe validates those
+  deferred members for each bridge; this is not universal leading-dot support
+  in arbitrary expressions or builtin containers.
 - ~~Errors thrown from a bridge cannot be caught~~ — also closed by #13. A script
   can now `do`/`catch` a failed `tap()` and retry, which is what made a
   retry-on-failure flow worth writing as a script in the first place. The waiting
