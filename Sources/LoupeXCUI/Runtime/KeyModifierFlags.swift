@@ -1,4 +1,5 @@
 import Foundation
+import LoupeKit
 import SwiftScriptInterpreter
 
 /// The supported XCUI modifier subset, independent of Apple's test runner.
@@ -75,12 +76,37 @@ struct KeyModifierFlags: OptionSet, Sendable {
     }
 
     /// Stable ordering also deduplicates aliases and repeated array entries.
-    static func key(_ key: String, modifiers: Value) throws -> String {
+    static func key(_ key: String, modifiers: Value, target: Target) throws -> String {
         let flags = try parse(modifiers)
+        if !flags.isEmpty {
+            switch try modifierSurface(for: target) {
+                case .sim:
+                    throw invalid("modifier flags are unsupported on sim: targets — use an unmodified key")
+                case .web where flags.contains(.function):
+                    throw invalid("function is unsupported on web: targets")
+                default: break
+            }
+        }
         let tokens: [(Self, String)] = [
             (.command, "cmd"), (.shift, "shift"), (.option, "option"), (.control, "ctrl"), (.function, "fn")
         ]
         return (tokens.filter { flags.contains($0.0) }.map(\.1) + [key]).joined(separator: "+")
+    }
+
+    /// A live session forwards to another target; inspect its descriptor before
+    /// acquiring a driver so it cannot bypass that surface's modifier limits.
+    private static func modifierSurface(for target: Target) throws -> Surface {
+        do {
+            var resolved = target
+            var visited: Set<String> = []
+            while resolved.surface == .live {
+                guard visited.insert(resolved.locator).inserted else {
+                    throw invalid("cyclic live session target")
+                }
+                resolved = try Target.parse(LiveSession.load(resolved.locator).target)
+            }
+            return resolved.surface
+        } catch { throw Boxing.runtimeError(error) }
     }
 
     private static func invalid(_ message: String) -> RuntimeError {

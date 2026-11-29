@@ -106,11 +106,18 @@ app.typeKey("g", modifierFlags: [])                 // plain g
 app.typeKey("g")                                    // plain g
 ```
 
-Supported flags are `.command`, `.shift`, `.option` (alias `.alternate`),
+On `mac:` targets, supported flags are `.command`, `.shift`, `.option` (alias `.alternate`),
 `.control` and `.function`. Loupe forwards them in the stable order
 `cmd+shift+option+ctrl+fn`, deduplicating repeats. Qualified constants may be
 stored in variables, including arrays of qualified constants; bare leading-dot
 values need argument context.
+
+`web:` targets support Command, Shift, Option/Alternate and Control, but reject
+Function. `sim:` targets reject every nonempty modifier combination because
+the simulator bridge accepts only unmodified keys. Omitted modifiers, `[]` and
+the empty string still send the plain key on both surfaces. These restrictions
+apply to every modifier spelling and are checked before driver acquisition.
+Live-session targets (`@name`) use the limits of their underlying target.
 
 Modifier strings are a **Loupe-only compatibility form**, not reusable XCUI
 syntax: `app.typeKey("g", modifierFlags: "cmd+shift")`. String tokens are
@@ -197,11 +204,12 @@ mean a fresh page load, throwing away the state the script just navigated to.
 - `isSelected` reports focus and `isHittable` reports a non-empty enabled frame;
   XCUI computes both from a real hit test.
 - Keyboard modifier flags support only the constants and flat arrays listed
-  above, plus Loupe-only strings. Caps Lock/alphaShift, raw-value construction
+  above, plus Loupe-only strings. Web targets reject Function; simulator targets
+  reject all nonempty modifiers. Live sessions use their underlying target's
+  limits. Caps Lock/alphaShift, raw-value construction
   and general OptionSet algebra are unsupported.
-- `sim:` targets can only launch, terminate, open a URL and capture — `SimDriver`
-  has no `describe`, so element queries need the XCUITest runner bridge that does
-  not exist yet.
+- `sim:` targets require the XCUITest runner bridge for element queries and
+  input. Modifier shortcuts remain unsupported even with that bridge active.
 
 ### Interpreter limits
 

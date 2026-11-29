@@ -30,10 +30,13 @@ import Testing
         }
     }
 
-    private func expectOnlyKey(_ combination: String, on driver: ShortcutDriver) async {
+    private func expectOnlyKey(
+        _ combination: String, on driver: ShortcutDriver,
+        target: String = "mac:com.cocoanetics.MissionControl"
+    ) async {
         let events = await driver.events
         #expect(events == [
-            "acquire mac:com.cocoanetics.MissionControl", "prepare", "key \(combination)", "shutdown"
+            "acquire \(target)", "prepare", "key \(combination)", "shutdown"
         ])
     }
 
@@ -60,6 +63,120 @@ import Testing
         }
     }
 
+}
+
+extension XCUIKeyModifierTests {
+    private func expectUnsupported(
+        _ expression: String, target: String, message: String
+    ) async {
+        let driver = ShortcutDriver()
+        let outcome = await runner(for: driver).run(source: """
+            import XCUIAutomation
+            let app = XCUIApplication(target: "\(target)")
+            app.typeKey("g", modifierFlags: \(expression))
+            """, fileName: "unsupported.swift")
+        guard case .failed(let failure) = outcome.result else {
+            Issue.record("expected failure for \(target) \(expression), got \(outcome.result)")
+            return
+        }
+        #expect(failure.contains(message), "\(expression): \(failure)")
+        #expect(failure.contains("unsupported.swift:3:"))
+        #expect(failure.contains("app.typeKey"))
+        #expect(failure.contains("`- error:"))
+        let events = await driver.events
+        #expect(events.isEmpty, "\(target) \(expression): \(events)")
+    }
+
+    @Test func simulatorRejectsModifiersBeforeDriverAcquisition() async {
+        for expression in [
+            ".command", ".shift", ".option", ".alternate", ".control", ".function",
+            "[.command, .shift]", "XCUIElement.KeyModifierFlags.command", "XCUIKeyModifierFlags.shift",
+            #""cmd+shift""#, #""⌘""#, #""fn""#
+        ] {
+            await expectUnsupported(expression, target: "sim:booted", message: "modifier flags are unsupported on sim:")
+        }
+    }
+
+    @Test func webRejectsFunctionBeforeDriverAcquisition() async {
+        for expression in [
+            ".function", "[.command, .function]", "XCUIElement.KeyModifierFlags.function",
+            "XCUIKeyModifierFlags.function", #""fn""#, #""function""#, #""cmd+function""#
+        ] {
+            await expectUnsupported(
+                expression, target: "web:https://example.com", message: "function is unsupported on web:")
+        }
+    }
+
+    @Test func webSupportsOtherModifiers() async {
+        let target = "web:https://example.com"
+        for (expression, expected) in [
+            (".command", "cmd+g"), (".shift", "shift+g"), (".option", "option+g"),
+            (".alternate", "option+g"), (".control", "ctrl+g"),
+            ("[.control, .option, .shift, .command]", "cmd+shift+option+ctrl+g"),
+            ("[XCUIKeyModifierFlags.command, .shift]", "cmd+shift+g"),
+            (#""ctrl+opt+shift+cmd""#, "cmd+shift+option+ctrl+g")
+        ] {
+            let driver = ShortcutDriver()
+            let outcome = await runner(for: driver).run(source: """
+                import XCUIAutomation
+                let app = XCUIApplication(target: "\(target)")
+                app.typeKey("g", modifierFlags: \(expression))
+                """)
+            expectPassed(outcome)
+            await expectOnlyKey(expected, on: driver, target: target)
+        }
+    }
+
+    @Test func webAndSimulatorAllowPlainAndEmptyModifiers() async {
+        for target in ["sim:booted", "web:https://example.com"] {
+            for call in [
+                "app.typeKey(\"g\")", "app.typeKey(\"g\", modifierFlags: [])",
+                "app.typeKey(\"g\", modifierFlags: \"\")"
+            ] {
+                let driver = ShortcutDriver()
+                let outcome = await runner(for: driver).run(source: """
+                    import XCUIAutomation
+                    let app = XCUIApplication(target: "\(target)")
+                    \(call)
+                    """)
+                expectPassed(outcome)
+                await expectOnlyKey("g", on: driver, target: target)
+            }
+        }
+    }
+
+    @Test func liveSessionsUseUnderlyingModifierLimits() async throws {
+        for (underlying, expression, message, expected) in [
+            ("sim:booted", ".command", "modifier flags are unsupported on sim:", ""),
+            ("web:https://example.com", ".function", "function is unsupported on web:", ""),
+            ("web:https://example.com", #""cmd+fn""#, "function is unsupported on web:", ""),
+            ("web:https://example.com", "[.command, .shift]", "", "cmd+shift+g"),
+            ("mac:Example", ".function", "", "fn+g"), ("sim:booted", "[]", "", "g")
+        ] {
+            let descriptor = LiveSession.Descriptor(
+                name: "shortcut-\(UUID().uuidString)", target: underlying,
+                port: 1, token: "unused", pid: ProcessInfo.processInfo.processIdentifier)
+            try LiveSession.save(descriptor)
+            defer { LiveSession.remove(descriptor.name) }
+            let target = "@\(descriptor.name)"
+            if !message.isEmpty {
+                await expectUnsupported(expression, target: target, message: message)
+            } else {
+                let driver = ShortcutDriver()
+                let outcome = await runner(for: driver).run(source: """
+                    import XCUIAutomation
+                    let app = XCUIApplication(target: "\(target)")
+                    app.typeKey("g", modifierFlags: \(expression))
+                    """)
+                expectPassed(outcome)
+                await expectOnlyKey(expected, on: driver, target: target)
+            }
+        }
+    }
+
+}
+
+extension XCUIKeyModifierTests {
     @Test func supportedFlagsAndQualifiedConstants() async {
         let flags = [
             ("command", "cmd"), ("shift", "shift"), ("option", "option"),
@@ -214,15 +331,16 @@ import Testing
     }
 
     @Test func carrierAndDeferredMarkerValidation() throws {
+        let target = Target(surface: .mac, locator: "test")
         let zero = Value.opaque(typeName: KeyModifierFlags.typeName, value: KeyModifierFlags())
-        #expect(try KeyModifierFlags.key("g", modifiers: zero) == "g")
+        #expect(try KeyModifierFlags.key("g", modifiers: zero, target: target) == "g")
         for type in [""] + KeyModifierFlags.typeNames {
             let marker = Value.enumValue(typeName: type, caseName: "command", associatedValues: [])
-            #expect(try KeyModifierFlags.key("g", modifiers: marker) == "cmd+g")
+            #expect(try KeyModifierFlags.key("g", modifiers: marker, target: target) == "cmd+g")
         }
         for type in KeyModifierFlags.typeNames {
             let carrier = Value.opaque(typeName: type, value: KeyModifierFlags([.shift, .command]))
-            #expect(try KeyModifierFlags.key("g", modifiers: carrier) == "cmd+shift+g")
+            #expect(try KeyModifierFlags.key("g", modifiers: carrier, target: target) == "cmd+shift+g")
         }
         let invalid: [Value] = [
             .opaque(typeName: KeyModifierFlags.typeName, value: KeyModifierFlags(rawValue: 128)),

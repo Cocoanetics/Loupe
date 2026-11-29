@@ -84,6 +84,8 @@ public struct XCUIModule: BuiltinModule {
         """
         typeKey(_:modifierFlags:) supports command, shift, option/alternate, control and function \
         as single flags, qualified constants or flat arrays, plus Loupe-only modifier strings. \
+        Web targets reject function; simulator targets reject all nonempty modifiers. \
+        Live sessions use the modifier limits of their underlying target. \
         Caps Lock/alphaShift, raw-value construction and general OptionSet algebra are unsupported.
         """
     ]

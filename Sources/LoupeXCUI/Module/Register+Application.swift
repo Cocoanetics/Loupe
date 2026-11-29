@@ -198,7 +198,7 @@ extension XCUIModule {
                 let app = try Boxing.app(receiver, "typeKey")
                 let key = try KeyModifierFlags.key(
                     Boxing.string(args.first ?? .void, "typeKey(_:)"),
-                    modifiers: args.count > 1 ? args[1] : .array([]))
+                    modifiers: args.count > 1 ? args[1] : .array([]), target: app.target)
                 do {
                     _ = try await app.typeKey(key)
                     return .void
