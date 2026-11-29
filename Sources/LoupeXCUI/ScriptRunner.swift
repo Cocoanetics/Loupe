@@ -44,6 +44,7 @@ public struct ScriptRunner: Sendable {
     public var defaultTarget: Target?
     /// Where `screenshot().attach(named:)` images are written.
     public var attachmentDirectory: URL?
+    var driverFactory: XCUISession.DriverFactory = XCUISession.makeDriver
 
     public init(
         options: Loupe.Options = .default,
@@ -62,7 +63,7 @@ public struct ScriptRunner: Sendable {
         errorOutput: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
     ) async -> Outcome {
         let started = Date()
-        let session = XCUISession(options: options)
+        let session = XCUISession(options: options, driverFactory: driverFactory)
         let interpreter = Interpreter(output: output, error: errorOutput)
         let module = XCUIModule(session: session, defaultTarget: defaultTarget)
 

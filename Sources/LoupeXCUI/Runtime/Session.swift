@@ -14,8 +14,11 @@ import LoupeKit
 /// session someone else opened and leave it running afterwards.
 public actor XCUISession {
 
+    typealias DriverFactory = @Sendable (Target, Loupe.Options) async throws -> any UIDriver
+
     private var drivers: [String: any UIDriver] = [:]
     private let options: Loupe.Options
+    private let driverFactory: DriverFactory
     /// Screenshots the script asked to keep, in order taken.
     private(set) var attachments: [(name: String, png: Data)] = []
     /// A failure and where in the script it was recorded.
@@ -31,6 +34,18 @@ public actor XCUISession {
 
     public init(options: Loupe.Options = .default) {
         self.options = options
+        self.driverFactory = Self.makeDriver
+    }
+
+    init(options: Loupe.Options, driverFactory: @escaping DriverFactory) {
+        self.options = options
+        self.driverFactory = driverFactory
+    }
+
+    nonisolated static func makeDriver(for target: Target, options: Loupe.Options) async throws -> any UIDriver {
+        try await MainActor.run {
+            try Loupe.driver(for: target, options: options)
+        }
     }
 
     /// Note a failure without stopping the run.
@@ -51,9 +66,7 @@ public actor XCUISession {
     func driver(for target: Target) async throws -> any UIDriver {
         let key = target.description
         if let existing = drivers[key] { return existing }
-        let driver = try await MainActor.run {
-            try Loupe.driver(for: target, options: options)
-        }
+        let driver = try await driverFactory(target, options)
         try await driver.prepare()
         drivers[key] = driver
         return driver
