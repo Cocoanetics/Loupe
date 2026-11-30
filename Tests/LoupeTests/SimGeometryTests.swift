@@ -151,6 +151,27 @@ struct SimGeometryTests {
         #expect(nodes.first?.frame == Frame(x: 600, y: 360, width: 40, height: 40))
     }
 
+    @Test(arguments: ["press", "setValue", "scrollTo"])
+    func elementActionsRefreshGeometryAfterResolution(_ kind: String) async throws {
+        let fixture = GeometryFixture()
+        // Model a describe that outlives every previously issued token without
+        // slowing the suite with a ten-second wait.
+        fixture.expireTokensOnDescribe.value = true
+        let action: UIAction
+        switch kind {
+            case "press": action = .press(node: "control")
+            case "setValue": action = .setValue(node: "control", value: "hello")
+            default:
+                action = .scrollTo(node: "control")
+                fixture.nodeFrame.value = Frame(x: 600, y: 900, width: 40, height: 40)
+        }
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        _ = try await SimDriver().performViaBridge(action, via: bridge)
+        #expect(fixture.paths.value == ["/describe", "/geometry", "/geometry", "/act"])
+        #expect(fixture.actions.value.last?["geometryToken"] as? String == "fresh-token-1")
+    }
+
     @Test func scrollEndpointsAndContainmentUseSelectedWindow() async throws {
         let fixture = GeometryFixture()
         let bridge = fixture.bridge()
@@ -218,6 +239,8 @@ private final class GeometryFixture: Sendable {
     let status = Locked("ready")
     let transitioning = Locked(false)
     let rejectDelivery = Locked(false)
+    let expireTokensOnDescribe = Locked(false)
+    private let tokenGeneration = Locked(0)
     let geometryReads = Locked(0)
     let requestedBundle = Locked<String?>(nil)
     let actions = Locked<[[String: Any]]>([])
@@ -233,6 +256,8 @@ private final class GeometryFixture: Sendable {
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
         paths.value += [path]
         let result: [String: Any]
+        let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
+        let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
         if path == "/geometry" {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
@@ -254,15 +279,16 @@ private final class GeometryFixture: Sendable {
                 "scaleVerification": ["verified": status.value != "unverified",
                                       "source": "fixture", "reason": "fixture"],
                 "signature": transitioning.value ? "\(geometryReads.value)" : "\(windowFrame)-\(scale.value)",
-                "token": "fresh-token"
+                "token": token
             ]
         } else if path == "/describe" {
+            if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
             result = ["roots": [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]]
         } else {
             actions.value += [body]
-            result = rejectDelivery.value ? ["error": "stale geometry"] : ["message": "delivered"]
+            result = rejectDelivery.value || staleToken ? ["error": "stale geometry"] : ["message": "delivered"]
         }
-        return (path == "/act" && rejectDelivery.value ? 400 : 200,
+        return (path == "/act" && (rejectDelivery.value || staleToken) ? 400 : 200,
                 try JSONSerialization.data(withJSONObject: result))
     }
 

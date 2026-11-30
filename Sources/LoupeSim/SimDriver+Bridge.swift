@@ -109,16 +109,16 @@ extension SimDriver {
     func performViaBridge(_ action: UIAction, via bridge: Bridge) async throws -> ActionResult? {
         switch action {
             case .press(let node):
-                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
+                let geometry = try await inputGeometry(via: bridge)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "tap", extra: ["x": target.point.x, "y": target.point.y])
                 return ActionResult(message: "\(message) \(describe(target.node))")
 
             case .setValue(let node, let value):
-                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
+                let geometry = try await inputGeometry(via: bridge)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "tapAndType",
@@ -156,8 +156,8 @@ extension SimDriver {
                 return ActionResult(message: message)
 
             case .scrollTo(let node):
-                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
+                let geometry = try await inputGeometry(via: bridge)
                 let bounds = try safeBounds(geometry)
                 let frame = target.node.frame!
                 if bounds.contains(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)) {
