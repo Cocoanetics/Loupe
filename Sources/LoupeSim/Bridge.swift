@@ -48,15 +48,18 @@ public struct Bridge: Sendable {
         /// so the only signal is a twenty-second silence. Paying that once per
         /// device is tolerable; paying it every session is not.
         var needsXcodebuild: Bool?
+        /// Optional so descriptors from older versions retain their app selection.
+        var runnerRevision: String?
     }
 
     let udid: String
     let port: UInt16
     let token: String
+    var session: URLSession = .shared
 
     // MARK: - Talking to it
 
-    private func send(
+    func send(
         _ path: String, body: [String: Any] = [:], timeout: TimeInterval = 60
     ) async throws -> [String: Any] {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
@@ -66,11 +69,10 @@ public struct Bridge: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, status) = try await response(for: request, within: timeout)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw LoupeError.failed("bridge returned something that is not JSON")
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status != 200 {
             throw LoupeError.failed(
                 "bridge: \(object["error"] as? String ?? "HTTP \(status)")")
@@ -78,9 +80,30 @@ public struct Bridge: Sendable {
         return object
     }
 
-    func health() async throws -> String {
+    /// URLRequest's timeout is an inactivity limit. This adds an absolute deadline,
+    /// including cancellation of a stalled request when the polling budget expires.
+    private func response(for request: URLRequest, within timeout: TimeInterval) async throws -> (Data, Int) {
+        try await withThrowingTaskGroup(of: (Data, Int).self) { group in
+            group.addTask {
+                let (data, response) = try await session.data(for: request)
+                return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(timeout))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+    }
+
+    func health() async throws -> Health {
         let reply = try await send("/health", timeout: 5)
-        return reply["bundleID"] as? String ?? ""
+        return try JSONDecoder().decode(Health.self, from: JSONSerialization.data(withJSONObject: reply))
+    }
+
+    func select(bundleID: String) async throws {
+        _ = try await send("/select", body: ["bundleID": bundleID])
     }
 
     /// Point the bridge at an app. `restart` distinguishes XCUI's `launch()`
