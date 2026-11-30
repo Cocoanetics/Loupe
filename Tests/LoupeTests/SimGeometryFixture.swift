@@ -5,6 +5,8 @@ import Testing
 @testable import LoupeSim
 
 final class GeometryFixture: Sendable {
+    private let udid = UUID().uuidString
+    let roots = Locked<[UINode]?>(nil)
     let frame = Locked(Frame(x: 420, y: 80, width: 400, height: 600))
     let visibleFrame = Locked<Frame?>(nil)
     let nodeFrame = Locked(Frame(x: 600, y: 360, width: 40, height: 40))
@@ -23,7 +25,18 @@ final class GeometryFixture: Sendable {
         GeometryProtocol.fixture.value = self
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [GeometryProtocol.self]
-        return Bridge(udid: "fixture", port: 1234, token: "test", session: URLSession(configuration: config))
+        return Bridge(udid: udid, port: 1234, token: "test", session: URLSession(configuration: config))
+    }
+
+    func driver(connection: Bridge) -> SimDriver {
+        let driver = SimDriver(deviceLocator: udid)
+        driver.liveBridge.value = connection
+        driver.ready.value = .init(
+            device: SimulatorDevice(udid: udid, name: "fixture", state: "Booted",
+                                    runtime: "fixture", runtimeIdentifier: "fixture"),
+            scale: scale.value, scaleVerification: .init(verified: true, source: "fixture", reason: "fixture"),
+            profilePixels: nil, notes: [])
+        return driver
     }
 
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
@@ -56,7 +69,14 @@ final class GeometryFixture: Sendable {
             ]
         } else if path == "/describe" {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
-            result = ["roots": [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]]
+            if let roots = roots.value {
+                result = ["roots": try JSONSerialization.jsonObject(with: JSONEncoder().encode(roots))]
+            } else {
+                result = ["roots": [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]]
+            }
+        } else if path == "/health" {
+            result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
+                      "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]
         } else {
             actions.value += [body]
             result = rejectDelivery.value || staleToken ? ["error": "stale geometry"] : ["message": "delivered"]
