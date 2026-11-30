@@ -37,9 +37,14 @@ extension Bridge {
         operations: LifecycleOperations = LifecycleOperations()
     ) async throws -> Bridge {
         let descriptor = try? load(udid, registry: registry)
-        let candidate = cached.flatMap { $0.udid == udid ? $0 : nil }
-            ?? descriptor.map { Bridge(udid: udid, port: $0.port, token: $0.token) }
-        if let candidate, let health = try? await operations.health(candidate), health.compatible {
+        var candidates = [cached].compactMap { $0 }.filter { $0.udid == udid }
+        if let descriptor, !candidates.contains(where: { $0.port == descriptor.port && $0.token == descriptor.token }) {
+            candidates.append(Bridge(udid: udid, port: descriptor.port, token: descriptor.token))
+        }
+        // Another process may have replaced the cached runner and persisted a new
+        // endpoint. Try each distinct port/token pair before disrupting that session.
+        for candidate in candidates {
+            guard let health = try? await operations.health(candidate), health.compatible else { continue }
             if let app = descriptor?.app, health.bundleID != app {
                 try await operations.select(candidate, app)
             }

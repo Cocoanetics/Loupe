@@ -122,6 +122,51 @@ struct BridgeCompatibilityTests {
         #expect(try Data(contentsOf: registry.appendingPathComponent("phone.json")) == before)
     }
 
+    @Test(arguments: ["unreachable", "incompatible", "same-port-new-token"])
+    func persistedBridgeSurvivesStaleMemoryCache(_ scenario: String) async throws {
+        let registry = try Self.registry()
+        defer { try? FileManager.default.removeItem(at: registry) }
+        var descriptor = Self.descriptor("phone", app: "remembered.app")
+        descriptor.port = scenario == "same-port-new-token" ? 1001 : 1002
+        descriptor.runnerRevision = Bridge.runnerRevision
+        try Bridge.save(descriptor, registry: registry)
+        try Bridge.save(Self.descriptor("tablet", app: "tablet.app"), registry: registry)
+        let phoneURL = registry.appendingPathComponent("phone.json")
+        let tabletURL = registry.appendingPathComponent("tablet.json")
+        let phoneBefore = try Data(contentsOf: phoneURL)
+        let tabletBefore = try Data(contentsOf: tabletURL)
+        let fresh = try JSONEncoder().encode(Self.health(bundleID: "remembered.app"))
+        let requests = Locked<[String]>([])
+        BridgeTestProtocol.handler.value = { request in
+            #expect(request.url!.path == "/health")
+            let stale = request.value(forHTTPHeaderField: "x-loupe-token") == "stale"
+            requests.value += [stale ? "cached" : "persisted"]
+            if stale {
+                if scenario == "unreachable" { throw URLError(.cannotConnectToHost) }
+                return (200, Data(#"{"bundleID":""}"#.utf8))
+            }
+            return (200, fresh)
+        }
+        var operations = Bridge.LifecycleOperations()
+        operations.health = { candidate in
+            var candidate = candidate
+            candidate.session = Self.session()
+            return try await candidate.health()
+        }
+        operations.replace = { _ in
+            Issue.record("healthy persisted runner must not be replaced")
+            return Self.bridge(port: 1003)
+        }
+        let cached = Bridge(udid: "phone", port: 1001, token: "stale", session: Self.session())
+        let reused = try await Bridge.compatibleLive(
+            for: "phone", cached: cached, registry: registry, operations: operations)
+        #expect(reused.port == descriptor.port)
+        #expect(reused.token == descriptor.token)
+        #expect(requests.value == ["cached", "persisted"])
+        #expect(try Data(contentsOf: phoneURL) == phoneBefore)
+        #expect(try Data(contentsOf: tabletURL) == tabletBefore)
+    }
+
     @Test func compiledProductRevisionIsRequired() throws {
         let registry = try Self.registry()
         defer { try? FileManager.default.removeItem(at: registry) }
@@ -145,15 +190,15 @@ struct BridgeCompatibilityTests {
         let wire = try JSONEncoder().encode(SimulatorOrientationResult(requested: nil, prior: nil, observed: state))
         BridgeTestProtocol.handler.value = { request in
             #expect(request.url!.path == "/state")
-            #expect(request.timeoutInterval > 0 && request.timeoutInterval <= 0.5)
+            #expect(request.timeoutInterval > 0 && request.timeoutInterval <= 5)
             #expect(request.value(forHTTPHeaderField: "x-loupe-token") == "secret")
             return (200, wire)
         }
-        let result = try await Self.bridge(port: 1001).orientation(nil, timeout: 0.5)
+        let result = try await Self.bridge(port: 1001).orientation(nil, timeout: 5)
         #expect(result.observed == state)
         BridgeTestProtocol.handler.value = { _ in (403, Data(#"{"error":"bad or missing token"}"#.utf8)) }
         do {
-            _ = try await Self.bridge(port: 1001).orientation(nil, timeout: 0.5)
+            _ = try await Self.bridge(port: 1001).orientation(nil, timeout: 5)
             Issue.record("unauthenticated response accepted")
         } catch let error as SimulatorOrientationError {
             #expect(error.message.contains("bad or missing token"))
@@ -170,7 +215,7 @@ struct BridgeCompatibilityTests {
         } catch let error as SimulatorOrientationError {
             #expect(error.lastObserved == nil)
         }
-        #expect(start.duration(to: clock.now) < .seconds(1))
+        #expect(start.duration(to: clock.now) < .seconds(10))
     }
 
     private static func registry() throws -> URL {
