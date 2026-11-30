@@ -74,6 +74,23 @@ orientation on the dedicated fixture rather than claiming to reconstruct an
 unknown one. The responsive audit independently checks that orientation and the
 full-screen initial arrangement. No narrow-window state crosses sessions.
 
+Select `HeadlessIPadAuditTests/testResponsiveAuditFromWindowedMode` separately to
+exercise restoration from Windowed Apps. In the same finite session it saves the
+dedicated simulator's original full-screen baseline, enables Windowed Apps and
+explicitly zooms both apps full screen, then runs the responsive audit. XCTest's
+last-in-first-out teardown first verifies the audit restored Windowed Apps
+(`restored` capture), then restores the outer saved baseline (`baseline-restored`
+capture). Both cleanup stages run after audit failure; a failing stage fails the
+test independently. This establishes a known baseline, not an arbitrary layout.
+
+```sh
+xcodebuild test -project Bridge/LoupeBridge.xcodeproj -scheme LoupeBridge \
+  -destination "platform=iOS Simulator,id=$AUDIT_UDID" \
+  -derivedDataPath "$AUDIT_BUILD/DerivedData" \
+  -only-testing:LoupeBridgeUITests/HeadlessIPadAuditTests/testResponsiveAuditFromWindowedMode \
+  -resultBundlePath "$AUDIT_BUILD/windowed-restoration.xcresult"
+```
+
 ## What the session checks
 
 The positive case captures portrait and both physical landscape directions,
@@ -303,6 +320,20 @@ final class HeadlessIPadAuditTests: XCTestCase {
     @MainActor
     func testResponsiveAudit() throws {
         executionTimeAllowance = 600
+        try responsiveAudit()
+    }
+
+    @MainActor
+    func testResponsiveAuditFromWindowedMode() throws {
+        executionTimeAllowance = 900
+        let baseline = NativeIPadAudit(test: self)
+        addTeardownBlock { @MainActor in try baseline.restore("baseline-restored") }
+        try baseline.prepareWindowedBaseline()
+        try responsiveAudit()
+    }
+
+    @MainActor
+    private func responsiveAudit() throws {
         let audit = NativeIPadAudit(test: self)
         addTeardownBlock { @MainActor in try audit.restore() }
         try audit.run()
@@ -479,7 +510,15 @@ private final class NativeIPadAudit {
         try capture("initial", extra: ["originalMode": modes[0]])
     }
 
-    func restore() throws {
+    func prepareWindowedBaseline() throws {
+        try prepare()
+        try fullScreen(app, id: targetID)
+        try fullScreen(settings, id: "com.apple.Preferences")
+        app.activate()
+        try capture("windowed-baseline", extra: ["baselineMode": "windowedApps"])
+    }
+
+    func restore(_ label: String = "restored") throws {
         guard changedMode, let originalMode, let originalOrientation else { return }
         do {
             // Mode changes preserve remembered sizes. Explicitly zoom both known
@@ -500,7 +539,7 @@ private final class NativeIPadAudit {
             try require(try stable(app) == originalFrame, "target full-screen restoration failed")
             try require(try scene()["interfaceOrientation"] as? String == originalInterfaceOrientation,
                         "target interface orientation restoration failed")
-            try capture("restored", extra: ["restoredMode": originalMode, "cleanup": "passed"])
+            try capture(label, extra: ["restoredMode": originalMode, "cleanup": "passed"])
         } catch {
             attach("cleanup-failure", string: "\(error)\n\(settings.debugDescription)\n\(app.debugDescription)")
             XCTFail("CLEANUP FAILURE (separate from audit outcome): \(error)")
@@ -691,6 +730,7 @@ captures are full 2360 × 1640-pixel images; portrait captures are 1640 × 2360.
 | Inputs on both sides | Done/All filters changed and restored; visible Settings switches and bounds unchanged | Passed |
 | App-owned minimum | Window `(240, 50, 700, 606)`, scene minimum width 700, regular class | Refusal observed; unsupported for a narrow audit |
 | Restoration | Full-screen window, saved known device/interface orientation and Full Screen Apps mode | Passed |
+| Windowed Apps restoration follow-up | Inner audit saved/restored Windowed Apps and portrait full-screen `(0, 0, 820, 1180)`; outer cleanup restored Full Screen Apps with the same bounds | Passed |
 | Failure cleanup | Earlier failed audit attempts retained separate restored metadata with `cleanup: passed` | Observed; failed audits do not count as narrow passes |
 | Fresh boot with unknown orientation | Audit rejected the unknown initial state before changing mode; explicit portrait preparation passed | Unsupported until prepared |
 | Host observation | No foreground change during native startup/audit; Simulator.app absent, DeviceHub already foreground | Ambient observation only |
@@ -703,8 +743,23 @@ regressions passed (four tests, no skips). The package build and all 300 package
 tests passed, and project SwiftLint reported no violations. The existing runtime
 warning about Info.plist orientation support was also present in the unchanged
 fixture feasibility run; no project, runner build or CI settings were changed.
-The code accepts an original Windowed Apps mode, but restoration from that
-original mode has not been verified by these passing runs.
+The separately selected `testResponsiveAuditFromWindowedMode` follow-up passed
+on the same configuration with no skips, using merged baseline
+`1a6a7408f7cec90bd85c7e15cde868992a72daa3` plus this regression. Its inner
+`initial` metadata recorded `originalMode: windowedApps`, both narrow windows
+again measured 375 × 606 points at `(70, 91)` and `(735, 91)`, and its `restored`
+metadata recorded `restoredMode: windowedApps` with `cleanup: passed`. The outer
+`baseline-restored` metadata independently recorded `restoredMode: fullScreenApps`
+and `cleanup: passed`. Both stages verified portrait device/interface orientation
+and full-screen `(0, 0, 820, 1180)` bounds. The fixture executable digest above
+was unchanged. The continuous host log contained 1,838 observations with no
+foreground change; this remains ambient evidence because Simulator.app was
+absent. Fresh closed and background preflights both exited 66. The standalone
+documented XCTest source type-checked with the simulator SDK and XCTest framework;
+the package build, all 300 package tests and project lint also passed. The
+git-ignored `proof` corpus was unavailable; no corpus-backed validation is claimed.
+The standard `testResponsiveAudit` also passed separately after this new case,
+with no skips and verified portrait full-screen/Full Screen Apps restoration.
 
 Review hardening reran `testRefusedNarrowSizing` and
 `testRefusalRequiresObservedMinimum` on the same configuration (two passes, no
