@@ -35,6 +35,18 @@ actor SessionRecorder {
         return true
     }
 
+    /// A stop has claimed the in-flight finalization and is waiting for it.
+    var hasPendingStop: Bool {
+        if case .stopping(_, claimed: true) = state { return true }
+        return false
+    }
+
+    /// The watchdog has finished, leaving the result for a subsequent stop.
+    var hasUnclaimedResult: Bool {
+        if case .finished = state { return true }
+        return false
+    }
+
     /// Starts filming `driver` into `url`. The region, if any, is cropped at the
     /// source when the driver can, and resolved now otherwise so the caller can
     /// crop afterwards. The recording is stopped on its own at `maxDuration`.
@@ -109,13 +121,19 @@ actor SessionRecorder {
         }
     }
 
-    private func finalize(_ active: Active, claimed: Bool) -> Task<RecordingResult, any Error> {
+    private func finalize(_ active: Active, claimed: Bool, limit: TimeInterval? = nil)
+        -> Task<RecordingResult, any Error> {
         active.watchdog?.cancel()
         let task = Task {
             var result = try await active.handle.stop()
             if let crop = active.crop {
                 result.region = crop.region
                 result.scale = crop.scale
+            }
+            // Every waiter must receive the expiry reason, including a stop
+            // that joins this task before the watchdog resumes.
+            if let limit {
+                result.notes.append("stopped at the \(Int(limit))s limit before `record stop` was called")
             }
             return result
         }
@@ -125,12 +143,8 @@ actor SessionRecorder {
 
     private func expire(limit: TimeInterval) async {
         guard case .recording(let active) = state else { return }
-        let task = finalize(active, claimed: false)
-        var outcome = await task.result
-        if case .success(var result) = outcome {
-            result.notes.append("stopped at the \(Int(limit))s limit before `record stop` was called")
-            outcome = .success(result)
-        }
+        let task = finalize(active, claimed: false, limit: limit)
+        let outcome = await task.result
         // A `stop` that was waiting on the same task has already taken over.
         if case .stopping(_, claimed: false) = state { state = .finished(outcome) }
     }
