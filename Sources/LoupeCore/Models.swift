@@ -2,9 +2,9 @@ import Foundation
 
 /// A rectangle in the target's own coordinate space, top-left origin.
 ///
-/// Every surface reports points, not pixels: CSS pixels for the web, AppKit
-/// points for Mac windows, screen points for the simulator (including partial-screen
-/// windows), CSS pixels for the web. A caller can therefore
+/// Every surface reports logical coordinates: AppKit screen points for Mac
+/// windows, screen points for the simulator (including partial-screen windows),
+/// and CSS pixels for the web. A caller can therefore
 /// take a coordinate straight out of ``UINode/frame`` and hand it back in a
 /// ``UIAction`` without ever knowing the backing scale.
 public struct Frame: Codable, Hashable, Sendable {

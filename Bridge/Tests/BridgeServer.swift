@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import XCTest
@@ -129,6 +130,17 @@ final class BridgeServer: XCTestCase {
         let reply = session.handle(Self.request("/state"))
         XCTAssertEqual(reply.status, 200)
         XCTAssertEqual(app.state, before, "selection and observation must not launch or activate")
+        let geometry = session.handle(Self.request("/geometry"))
+        XCTAssertEqual(geometry.status, 200)
+        XCTAssertEqual(geometry.body["interfaceOrientation"] as? String, "unknown")
+        XCTAssertEqual(app.state, before, "geometry must not launch or activate")
+        let target = XCUIApplication(bundleIdentifier: "com.cocoanetics.loupe.examples.taskdemo")
+        let targetBefore = target.state
+        XCTAssertEqual(session.handle(Self.request("/geometry", json: [
+            "bundleID": "com.cocoanetics.loupe.examples.taskdemo"
+        ])).status, 200)
+        XCTAssertEqual(target.state, targetBefore, "bundle-specific geometry is passive")
+        XCTAssertEqual(session.handle(Self.request("/health")).body["bundleID"] as? String, "com.apple.Preferences")
         let observed = try XCTUnwrap(reply.body["observed"] as? [String: Any])
         let selected = try XCTUnwrap(observed["app"] as? [String: Any])
         XCTAssertEqual(selected["interfaceOrientation"] as? String, "unknown")
@@ -165,6 +177,19 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     private let targetID = "com.cocoanetics.loupe.examples.taskdemo"
 
     @MainActor
+    func testGeometryRejectsStaleSelection() throws {
+        let session = AppSession(token: "test")
+        _ = session.handle(request("/select", ["bundleID": "com.apple.springboard"]))
+        let geometry = session.handle(request("/geometry"))
+        let token = try XCTUnwrap(geometry.body["token"] as? String)
+        _ = session.handle(request("/select", ["bundleID": "com.apple.Preferences"]))
+        let reply = session.handle(request("/act", ["kind": "tap", "x": 620, "y": 380,
+                                                    "coordinateSpace": "screenPoints", "geometryToken": token]))
+        XCTAssertEqual(reply.status, 400)
+        XCTAssertTrue((reply.body["error"] as? String)?.contains("stale geometry") == true)
+    }
+
+    @MainActor
     func testLiveAnchorIsSubtractedExactlyOnce() throws {
         let app = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let root = app.coordinate(withNormalizedOffset: .zero)
@@ -186,6 +211,14 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
         defer { app.terminate() }
         let session = AppSession(token: "test")
         XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        let geometry = session.handle(request("/geometry"))
+        XCTAssertEqual(geometry.body["status"] as? String, "ready", "\(geometry.body)")
+        XCTAssertEqual((geometry.body["scaleVerification"] as? [String: Any])?["verified"] as? Bool, true)
+        let metadata = XCTAttachment(data: try JSONSerialization.data(withJSONObject: geometry.body),
+                                     uniformTypeIdentifier: "public.json")
+        metadata.name = "target-geometry"
+        metadata.lifetime = .keepAlways
+        add(metadata)
         try addTask(app, session: session)
     }
 
@@ -412,7 +445,8 @@ private final class AppSession {
             && ((native.width == extent.width && native.height == extent.height)
                 || (native.height == extent.width && native.width == extent.height))
         // The framebuffer determines display extent, independently of the runner's scene.
-        let display = CGRect(x: 0, y: 0, width: extent.width / scale, height: extent.height / scale)
+        let display = scale.isFinite && scale > 0
+            ? CGRect(x: 0, y: 0, width: extent.width / scale, height: extent.height / scale) : .zero
         let state = app?.state
         var candidates: [[String: Any]] = []
         if state == .runningForeground, let app {
@@ -446,14 +480,15 @@ private final class AppSession {
             "selectedWindowID": status == "ready" ? visible[0]["id"]! : NSNull(),
             "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
             "backingScale": scale,
-            "scaleVerification": ["verified": verified, "source": "UIScreen+framebuffer",
-                                  "reason": verified ? "display points × scale matches full framebuffer" :
+            "scaleVerification": ["verified": verified, "source": "UIScreen.nativeBounds+framebuffer",
+                                  "reason": verified ? "native display pixels match full framebuffer" :
                                     "display metrics do not match the current framebuffer"]
         ]
     }
 
     private static func signature(_ geometry: [String: Any]) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: geometry, options: .sortedKeys), as: UTF8.self)
+        let data = try JSONSerialization.data(withJSONObject: geometry, options: .sortedKeys)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private func validateGeometry(_ request: Request) throws -> [String: Any] {
@@ -463,7 +498,8 @@ private final class AppSession {
             throw BridgeError("missing or expired screen-point geometry; read fresh geometry and retry")
         }
         let live = geometry(app: app, bundleID: bundleID)
-        guard try Self.signature(live) == issued.signature, app?.state == .runningForeground else {
+        guard try Self.signature(live) == issued.signature, app?.state == .runningForeground,
+              live["status"] as? String != "invalid-display" else {
             throw BridgeError("stale geometry during window transition; read fresh geometry and retry")
         }
         return live
@@ -547,10 +583,15 @@ private final class AppSession {
     }
 
     private func coordinate(_ app: XCUIApplication, _ request: Request) throws -> XCUICoordinate {
-        _ = try validateGeometry(request)
+        let live = try validateGeometry(request)
         let x = try request.double("x")
         let y = try request.double("y")
         guard x.isFinite, y.isFinite else { throw BridgeError("non-finite input coordinate") }
+        guard let display = live["displayFrame"] as? [String: Double],
+              CGRect(x: display["x"]!, y: display["y"]!, width: display["width"]!, height: display["height"]!)
+                .contains(CGPoint(x: x, y: y)) else {
+            throw BridgeError("input point is outside the live simulator display")
+        }
         let anchor = app.coordinate(withNormalizedOffset: .zero)
         return Self.screenCoordinate(CGPoint(x: x, y: y), anchor: anchor)
     }

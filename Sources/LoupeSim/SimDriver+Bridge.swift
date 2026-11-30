@@ -163,8 +163,8 @@ extension SimDriver {
                 if bounds.contains(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)) {
                     return ActionResult(message: "\(describe(target.node)) is already on screen")
                 }
-                let dx = target.point.x < bounds.minX ? -300.0 : (target.point.x > bounds.maxX ? 300.0 : 0)
-                let dy = target.point.y < bounds.minY ? -300.0 : (target.point.y > bounds.maxY ? 300.0 : 0)
+                let dx = frame.x < bounds.minX ? -300.0 : (frame.x + frame.width > bounds.maxX ? 300.0 : 0)
+                let dy = frame.y < bounds.minY ? -300.0 : (frame.y + frame.height > bounds.maxY ? 300.0 : 0)
                 let message = try await scroll(dx: dx, dy: dy, geometry: geometry, via: bridge)
                 return ActionResult(message: "\(message) toward \(describe(target.node))")
 
@@ -214,6 +214,10 @@ extension SimDriver {
         }
         let point = space.toScreenPoint(x: x, y: y, windowFrame: window, backingScale: geometry.backingScale)
         let result = CGPoint(x: point.x, y: point.y)
+        let display = geometry.displayFrame
+        guard CGRect(x: display.x, y: display.y, width: display.width, height: display.height).contains(result) else {
+            throw LoupeError.failed("input point is outside the simulator display")
+        }
         if space != .screenPoints { try requireVisible(result, in: geometry) }
         return result
     }
@@ -228,6 +232,9 @@ extension SimDriver {
 
     private func safeBounds(_ geometry: SimulatorGeometry) throws -> CGRect {
         let frame = try geometry.requireWindow().visibleBounds!
+        guard frame.width >= 4, frame.height >= 4 else {
+            throw LoupeError.failed("visible window is too small for a safe scroll gesture")
+        }
         // Stay away from system window controls and resize handles on every side.
         let inset = min(24, min(frame.width, frame.height) / 4)
         return CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)

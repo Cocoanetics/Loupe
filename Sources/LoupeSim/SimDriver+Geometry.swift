@@ -5,6 +5,7 @@ import LoupeCore
 /// Device orientation does not imply the target scene's interface orientation.
 public struct SimulatorGeometry: Codable, Sendable, Equatable {
     public let bundleID: String?
+    /// Unknown when the public XCUI observation does not expose a process identity.
     public let processIdentifier: Int?
     public let appState: Int?
     public let appFrame: Frame?
@@ -66,7 +67,8 @@ extension SimDriver {
         guard first.signature == latest.signature else {
             throw LoupeError.failed("simulator geometry is transitioning; retry after the window settles")
         }
-        guard latest.appState == 4, SimulatorGeometry.valid(latest.displayFrame),
+        guard latest.appState == 4, latest.status != "invalid-display",
+              SimulatorGeometry.valid(latest.displayFrame), SimulatorGeometry.valid(latest.capturePixels),
               latest.backingScale.isFinite, latest.backingScale > 0 else {
             throw LoupeError.failed("invalid or unavailable foreground simulator geometry: \(latest.status)")
         }
