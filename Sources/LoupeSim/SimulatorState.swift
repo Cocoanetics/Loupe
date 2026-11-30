@@ -26,6 +26,9 @@ public struct SimulatorState: Codable, Sendable, Equatable {
     public struct App: Codable, Sendable, Equatable {
         public let bundleID: String
         public let state: Int
+        /// XCUITest's runningForeground state. Missing frames in this state are transient,
+        /// rather than a reason to skip geometry settling.
+        public var isForeground: Bool { state == 4 }
         /// Always unknown unless the audited app supplies this information.
         public let interfaceOrientation: String
         public let geometry: Geometry

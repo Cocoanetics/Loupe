@@ -116,6 +116,51 @@ struct SimulatorOrientationTests {
         #expect(abs(budgets[1] - 0.05) < 0.000001)
     }
 
+    @Test func missingForegroundFramesResetSettling() async throws {
+        let missing = Self.unavailableState(appState: 4)
+        let settled = Self.state("landscape-right", width: 844)
+        let states = [Self.state("landscape-right", width: 390), missing, settled]
+        let clock = OrientationTestClock()
+        let start = clock.now
+        var count = 0
+        let result = try await Bridge.pollOrientation(.landscapeRight, timeout: 2, clock: clock) { _, requested, _ in
+            let state = states[min(count, 2)]
+            count += 1
+            return .init(requested: requested, prior: states[0], observed: state)
+        }
+        #expect(result.observed == settled)
+        #expect(count == 5)
+        #expect(start.duration(to: clock.now) == .milliseconds(800))
+    }
+
+    @Test func missingForegroundFramesTimeoutWithLastState() async throws {
+        let missing = Self.unavailableState(appState: 4)
+        let clock = OrientationTestClock()
+        let start = clock.now
+        do {
+            _ = try await Bridge.pollOrientation(.landscapeRight, timeout: 1, clock: clock) { _, requested, _ in
+                .init(requested: requested, prior: missing, observed: missing)
+            }
+            Issue.record("foreground app with missing frames bypassed settling")
+        } catch let error as SimulatorOrientationError {
+            #expect(error.prior == missing)
+            #expect(error.lastObserved == missing)
+        }
+        #expect(start.duration(to: clock.now) == .seconds(1))
+    }
+
+    @Test(arguments: [0, 1, 2, 3])
+    func unavailableBackgroundGeometryNeedsNoSettling(_ appState: Int) async throws {
+        let state = Self.unavailableState(appState: appState)
+        let clock = OrientationTestClock()
+        let start = clock.now
+        let result = try await Bridge.pollOrientation(.landscapeRight, timeout: 1, clock: clock) { _, requested, _ in
+            .init(requested: requested, prior: state, observed: state)
+        }
+        #expect(result.observed == state)
+        #expect(clock.now == start)
+    }
+
     @Test func transportFailureRetainsLastReadback() async throws {
         let state = Self.state("portrait", width: 390)
         var count = 0
@@ -153,6 +198,12 @@ struct SimulatorOrientationTests {
                                geometry: .init(available: true, reason: nil, appFrame: $0, windows: [$0]))
         }
         return SimulatorState(deviceOrientation: orientation, app: app)
+    }
+
+    private static func unavailableState(appState: Int) -> SimulatorState {
+        SimulatorState(deviceOrientation: "landscape-right", app: .init(
+            bundleID: "test.app", state: appState, interfaceOrientation: "unknown",
+            geometry: .init(available: false, reason: "frames unavailable", appFrame: nil, windows: [])))
     }
 }
 

@@ -77,17 +77,18 @@ extension Bridge {
                     return SimulatorOrientationResult(requested: nil, prior: nil, observed: observed)
                 }
                 if observed.deviceOrientation == requested.rawValue {
-                    // Unavailable geometry needs no settling; observable geometry must remain
-                    // stable across a minimum interval. Identical portrait-only/square frames are valid.
-                    if observed.app?.geometry.available != true {
+                    // Foreground apps can temporarily lack frames during a layout transition.
+                    // Only an absent/background app permits completion without stable geometry.
+                    let geometryAvailable = observed.app?.geometry.available == true
+                    if !geometryAvailable, observed.app?.isForeground != true {
                         return SimulatorOrientationResult(requested: requested, prior: prior, observed: observed)
                     }
-                    if observed == last {
+                    if geometryAvailable, observed == last {
                         if let stableSince, stableSince.duration(to: clock.now) >= .milliseconds(400) {
                             return SimulatorOrientationResult(requested: requested, prior: prior, observed: observed)
                         }
                     } else {
-                        stableSince = clock.now
+                        stableSince = geometryAvailable ? clock.now : nil
                     }
                 } else {
                     stableSince = nil
