@@ -211,10 +211,11 @@ extension LiveSession {
                     x = pointX
                     y = pointY
                     text = space.rawValue
-                case .scroll(let deltaX, let deltaY):
+                case .scroll(let deltaX, let deltaY, let target):
                     kind = "scroll"
                     x = deltaX
                     y = deltaY
+                    node = target
                 case .settle(let seconds):
                     kind = "settle"
                     timeout = seconds
@@ -269,7 +270,7 @@ extension LiveSession {
                 case "key": return text.map { .key($0) }
                 case "scroll":
                     guard let x, let y else { return nil }
-                    return .scroll(dx: x, dy: y)
+                    return .scroll(dx: x, dy: y, node: node)
                 case "navigate": return text.map { .navigate($0) }
                 case "evaluate": return text.map { .evaluate($0) }
                 case "launch": return text.map { .launch($0) }

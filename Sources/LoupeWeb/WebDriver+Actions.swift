@@ -37,7 +37,7 @@ extension WebDriver {
                 return try await sendKey(combo)
             case .scrollTo(let node):
                 return try await scrollIntoView(node)
-            case .scroll(let dx, let dy):
+            case .scroll(let dx, let dy, _):
                 return try await scrollBy(dx: dx, dy: dy)
             case .navigate, .evaluate, .settle, .waitFor, .launch, .terminate:
                 return try await performPageVerb(action)

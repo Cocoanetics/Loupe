@@ -153,10 +153,15 @@ extension SimDriver {
     private func performGesture(_ action: UIAction, via bridge: Bridge) async throws
         -> ActionResult? {
         switch action {
-            case .scroll(let dx, let dy):
+            case .scroll(let dx, let dy, let node):
+                let target: (node: UINode, point: CGPoint)?
+                if let node { target = try await locate(node, via: bridge) } else { target = nil }
                 let geometry = try await inputGeometry(via: bridge)
-                let message = try await scroll(dx: dx, dy: dy, geometry: geometry, via: bridge)
-                return ActionResult(message: message)
+                let origin = try target.map {
+                    try Self.swipeOrigin(frame: $0.node.frame, safeBounds: safeBounds(geometry))
+                }
+                let message = try await scroll(dx: dx, dy: dy, origin: origin, geometry: geometry, via: bridge)
+                return ActionResult(message: message + (target.map { " on \(describe($0.node))" } ?? ""))
 
             case .scrollTo(let node):
                 let target = try await locate(node, via: bridge)
@@ -246,16 +251,33 @@ extension SimDriver {
             .insetBy(dx: inset, dy: inset)
     }
 
+    /// Closest safe point to the element centre. Never substitute the window centre.
+    static func swipeOrigin(frame: Frame?, safeBounds: CGRect) throws -> CGPoint {
+        guard let frame, SimulatorGeometry.valid(frame) else {
+            throw LoupeError.failed("element has no frame to swipe")
+        }
+        let element = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+        let overlap = element.intersection(safeBounds)
+        guard !overlap.isNull, !overlap.isEmpty else {
+            throw LoupeError.failed("element has no point inside the selected window's safe visible bounds")
+        }
+        // CGRect.contains excludes the maximum edges, as does the bridge.
+        return CGPoint(x: min(overlap.maxX.nextDown, max(overlap.minX, frame.centerX)),
+                       y: min(overlap.maxY.nextDown, max(overlap.minY, frame.centerY)))
+    }
+
     private func scroll(
-        dx: Double, dy: Double, geometry: SimulatorGeometry, via bridge: Bridge
+        dx: Double, dy: Double, origin: CGPoint? = nil, geometry: SimulatorGeometry, via bridge: Bridge
     ) async throws -> String {
         guard dx.isFinite, dy.isFinite else { throw LoupeError.failed("scroll deltas must be finite") }
         let bounds = try safeBounds(geometry)
-        let endX = min(bounds.maxX - 1, max(bounds.minX, bounds.midX - dx))
-        let endY = min(bounds.maxY - 1, max(bounds.minY, bounds.midY - dy))
-        return try await deliver(geometry, via: bridge, kind: "swipe", extra: [
-            "x": bounds.midX, "y": bounds.midY, "dx": endX - bounds.midX, "dy": endY - bounds.midY
+        let start = origin ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        let endX = min(origin == nil ? bounds.maxX - 1 : bounds.maxX.nextDown, max(bounds.minX, start.x - dx))
+        let endY = min(origin == nil ? bounds.maxY - 1 : bounds.maxY.nextDown, max(bounds.minY, start.y - dy))
+        let message = try await deliver(geometry, via: bridge, kind: "swipe", extra: [
+            "x": start.x, "y": start.y, "dx": endX - start.x, "dy": endY - start.y
         ])
+        return "\(message) from (\(start.x), \(start.y))"
     }
 
     private func deliver(

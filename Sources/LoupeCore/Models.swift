@@ -175,7 +175,9 @@ public enum UIAction: Sendable {
     /// A named key: `return`, `tab`, `escape`, `delete`, `up`, `down`, `left`,
     /// `right`, `space`, or `cmd+s`-style combinations.
     case key(String)
-    case scroll(dx: Double, dy: Double)
+    /// Simulator element swipes retain their target until the driver can choose
+    /// a start inside its frame and the selected window's safe visible bounds.
+    case scroll(dx: Double, dy: Double, node: String? = nil)
     /// Bring a specific element into view.
     ///
     /// Almost always what you actually want. Scrolling by a distance means

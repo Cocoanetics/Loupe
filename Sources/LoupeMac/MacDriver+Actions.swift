@@ -21,7 +21,7 @@ extension MacDriver {
                 return try key(combination)
             case .scrollTo(let needle):
                 return try await scrollTo(needle)
-            case .scroll(let dx, let dy):
+            case .scroll(let dx, let dy, _):
                 return try scroll(dx: dx, dy: dy)
             default:
                 return try await performProcessAction(action)
