@@ -312,6 +312,22 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
 
 /// Finite native audits; never select together with testServe. See Docs/simulator-audits.md.
 final class HeadlessIPadAuditTests: XCTestCase {
+    /// Explicit fixture preparation after a fresh boot reports .unknown. This
+    /// establishes a known portrait baseline; it does not claim to restore an
+    /// unknown prior orientation or audit a narrow window. Select separately.
+    @MainActor
+    func testEstablishPortraitBaseline() throws {
+        let prior = XCUIDevice.shared.orientation
+        if prior == .unknown { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue([UIDeviceOrientation.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight]
+            .contains(XCUIDevice.shared.orientation), "baseline must be a known settable orientation")
+        let metadata = XCTAttachment(string: "prior=\(prior.rawValue); baseline=\(XCUIDevice.shared.orientation.rawValue); "
+                                     + "fixture preparation only; no narrow audit or restoration claim")
+        metadata.name = "dedicated-orientation-baseline"
+        metadata.lifetime = .keepAlways
+        add(metadata)
+    }
+
     @MainActor
     func testResponsiveAudit() throws {
         executionTimeAllowance = 600
