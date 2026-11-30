@@ -177,6 +177,22 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     private let targetID = "com.cocoanetics.loupe.examples.taskdemo"
 
     @MainActor
+    func testInputIncludesClosedWindowAndDisplayEdges() {
+        for bounds in [CGRect(x: 420, y: 80, width: 400, height: 600),
+                       CGRect(x: 0, y: 0, width: 1024, height: 1366)] {
+            for point in [CGPoint(x: bounds.minX, y: bounds.minY),
+                          CGPoint(x: bounds.maxX, y: bounds.midY),
+                          CGPoint(x: bounds.midX, y: bounds.maxY),
+                          CGPoint(x: bounds.maxX, y: bounds.maxY)] {
+                XCTAssertTrue(AppSession.containsInputPoint(point, in: bounds))
+            }
+            XCTAssertFalse(AppSession.containsInputPoint(CGPoint(x: bounds.maxX + 0.01, y: bounds.midY), in: bounds))
+            XCTAssertFalse(AppSession.containsInputPoint(CGPoint(x: bounds.midX, y: bounds.maxY + 0.01), in: bounds))
+        }
+        XCTAssertFalse(AppSession.containsInputPoint(.zero, in: .zero))
+    }
+
+    @MainActor
     func testGeometryRejectsStaleSelection() throws {
         let session = AppSession(token: "test")
         _ = session.handle(request("/select", ["bundleID": "com.apple.springboard"]))
@@ -296,7 +312,7 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-screen-geometry-20261130-1"
+    static let revision = "loupe-screen-geometry-20261130-2"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -588,12 +604,19 @@ private final class AppSession {
         let y = try request.double("y")
         guard x.isFinite, y.isFinite else { throw BridgeError("non-finite input coordinate") }
         guard let display = live["displayFrame"] as? [String: Double],
-              CGRect(x: display["x"]!, y: display["y"]!, width: display["width"]!, height: display["height"]!)
-                .contains(CGPoint(x: x, y: y)) else {
+              Self.containsInputPoint(CGPoint(x: x, y: y), in: CGRect(
+                x: display["x"]!, y: display["y"]!, width: display["width"]!, height: display["height"]!)) else {
             throw BridgeError("input point is outside the live simulator display")
         }
         let anchor = app.coordinate(withNormalizedOffset: .zero)
         return Self.screenCoordinate(CGPoint(x: x, y: y), anchor: anchor)
+    }
+
+    /// Coordinate input includes both endpoints, matching normalized input's 0…1 contract.
+    static func containsInputPoint(_ point: CGPoint, in bounds: CGRect) -> Bool {
+        valid(bounds) && point.x.isFinite && point.y.isFinite
+            && point.x >= bounds.minX && point.x <= bounds.maxX
+            && point.y >= bounds.minY && point.y <= bounds.maxY
     }
 
     /// XCUI anchors need not be at display zero, even when the app root spans the display.

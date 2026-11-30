@@ -4,9 +4,11 @@ import Foundation
 ///
 /// Every surface reports logical coordinates: AppKit screen points for Mac
 /// windows, screen points for the simulator (including partial-screen windows),
-/// and CSS pixels for the web. A caller can therefore
-/// take a coordinate straight out of ``UINode/frame`` and hand it back in a
-/// ``UIAction`` without ever knowing the backing scale.
+/// and CSS pixels for the web. To click a Mac or simulator frame's center, use
+/// ``CoordinateSpace/screenPoints`` explicitly (CLI: `click:screen:x,y`). The
+/// default click space is window-relative points; reusing a screen coordinate
+/// with that default adds the selected window's origin a second time. No backing
+/// scale conversion is needed for frame coordinates.
 public struct Frame: Codable, Hashable, Sendable {
     public var x: Double
     public var y: Double

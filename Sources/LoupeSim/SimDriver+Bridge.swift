@@ -203,7 +203,7 @@ extension SimDriver {
             ?? fuzzy.first
     }
 
-    private func devicePoint(
+    func devicePoint(
         x: Double, y: Double, space: CoordinateSpace, geometry: SimulatorGeometry
     ) throws -> CGPoint {
         guard x.isFinite, y.isFinite else { throw LoupeError.failed("input coordinates must be finite") }
@@ -217,7 +217,7 @@ extension SimDriver {
         let point = space.toScreenPoint(x: x, y: y, windowFrame: window, backingScale: geometry.backingScale)
         let result = CGPoint(x: point.x, y: point.y)
         let display = geometry.displayFrame
-        guard CGRect(x: display.x, y: display.y, width: display.width, height: display.height).contains(result) else {
+        guard display.containsInputPoint(result) else {
             throw LoupeError.failed("input point is outside the simulator display")
         }
         if space != .screenPoints { try requireVisible(result, in: geometry) }
@@ -227,7 +227,7 @@ extension SimDriver {
     private func requireVisible(_ point: CGPoint, in geometry: SimulatorGeometry) throws {
         let window = try geometry.requireWindow()
         let frame = window.visibleBounds!
-        guard CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height).contains(point) else {
+        guard frame.containsInputPoint(point) else {
             throw LoupeError.failed("input point is outside the selected window's visible bounds")
         }
     }

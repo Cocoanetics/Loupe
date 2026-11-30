@@ -54,6 +54,13 @@ public struct SimulatorGeometry: Codable, Sendable, Equatable {
 }
 
 extension SimDriver {
+    /// Resolve input exactly as a simulator click does, against fresh geometry.
+    /// The result shares the screen-point space of raw XCUI element frames.
+    public func screenPoint(x: Double, y: Double, space: CoordinateSpace) async throws -> CGPoint {
+        let geometry = try await inputGeometry(via: bridge())
+        return try devicePoint(x: x, y: y, space: space, geometry: geometry)
+    }
+
     /// Reads a specific app without changing the bridge's selection or activating it.
     /// No geometry is cached: external rotation/resizing is observed on every call.
     public func geometry(bundleID: String? = nil) async throws -> SimulatorGeometry {
@@ -73,6 +80,14 @@ extension SimDriver {
             throw LoupeError.failed("invalid or unavailable foreground simulator geometry: \(latest.status)")
         }
         return latest
+    }
+}
+
+extension Frame {
+    /// Input fractions include 0 and 1, unlike CGRect's half-open containment.
+    func containsInputPoint(_ point: CGPoint) -> Bool {
+        SimulatorGeometry.valid(self) && point.x.isFinite && point.y.isFinite
+            && point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
     }
 }
 
