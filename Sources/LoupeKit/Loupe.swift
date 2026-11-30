@@ -37,6 +37,8 @@ public enum Loupe {
         /// Named persistent web profile, so logins survive between runs. Nil means
         /// a fresh private session every time.
         public var profile: String?
+        /// Per-call dependency injection for exercising the public facade without a live UI.
+        var driverFactory: (@MainActor @Sendable (Target, Options) throws -> any UIDriver)?
 
         public init(
             viewport: CGSize = CGSize(width: 1280, height: 900),
@@ -55,6 +57,7 @@ public enum Loupe {
     /// ``UIDriver/prepare()`` (or use ``withDriver(_:options:body:)``).
     @MainActor
     public static func driver(for target: Target, options: Options = .default) throws -> any UIDriver {
+        if let factory = options.driverFactory { return try factory(target, options) }
         switch target.surface {
             case .web:
                 return WebDriver(
@@ -204,6 +207,11 @@ public enum Loupe {
             let containers: Set<String> = ["window", "group", "list", "other", "menu"]
             let actionable = all.filter { node in
                 guard let frame = node.frame, !frame.isEmpty else { return false }
+                if let crop = shot.crop?.points {
+                    let bounds = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+                    let rect = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+                    guard bounds.intersects(rect) else { return false }
+                }
                 // The menu bar lives outside the window, so numbering it would put
                 // badges on top of unrelated pixels. Drive menus by name instead.
                 if node.id.hasPrefix("mb") { return false }
@@ -216,10 +224,11 @@ public enum Loupe {
                 return !node.actions.isEmpty || node.role == "textfield" || node.role == "cell"
             }
 
-            // Frames are screen points on macOS; the capture starts at the window's
-            // origin, so subtract it. Web and simulator frames already start there.
-            let origin: Frame? =
-                target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil
+            // An applied crop names its actual origin in the tree's point space,
+            // including clamping. Uncropped simulator images start at display zero;
+            // uncropped Mac captures start at the selected window's screen origin.
+            let origin = shot.crop?.points
+                ?? (target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil)
 
             let annotations = actionable.prefix(maxElements).enumerated().map { index, node in
                 Annotation(
@@ -248,14 +257,19 @@ public enum Loupe {
         try await withDriver(target, options: options) { driver in
             let roots = try await driver.describe(
                 DescribeOptions(maxDepth: 32, interestingOnly: false))
-            let origin: Frame? =
-                target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil
-            let window = origin ?? roots.first?.frame
-                ?? Frame(x: 0, y: 0, width: 0, height: 0)
-            let point = space.toScreenPoint(
-                x: x, y: y, windowFrame: window, backingScale: 2)
-            // Screen space on macOS, window space elsewhere.
-            let target = target.surface == .mac ? point : (x: point.x - window.x, y: point.y - window.y)
+            let point: (x: Double, y: Double)
+            if let simulator = driver as? SimDriver {
+                // XCUI frames stay in screen space. Resolve against the actual
+                // selected window and current scale, never the application root.
+                let screen = try await simulator.screenPoint(x: x, y: y, space: space)
+                point = (screen.x, screen.y)
+            } else {
+                let origin: Frame? =
+                    target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil
+                let window = origin ?? roots.first?.frame ?? Frame(x: 0, y: 0, width: 0, height: 0)
+                let screen = space.toScreenPoint(x: x, y: y, windowFrame: window, backingScale: 2)
+                point = target.surface == .mac ? screen : (x: screen.x - window.x, y: screen.y - window.y)
+            }
 
             // Deepest match wins: the innermost element under a point is the one a
             // click would reach.
@@ -263,8 +277,8 @@ public enum Loupe {
             var bestArea = Double.greatestFiniteMagnitude
             for node in roots.flatMap({ $0.flattened() }) {
                 guard let frame = node.frame, !frame.isEmpty,
-                    target.x >= frame.x, target.x <= frame.x + frame.width,
-                    target.y >= frame.y, target.y <= frame.y + frame.height
+                    point.x >= frame.x, point.x <= frame.x + frame.width,
+                    point.y >= frame.y, point.y <= frame.y + frame.height
                 else { continue }
                 let area = frame.width * frame.height
                 if area < bestArea {

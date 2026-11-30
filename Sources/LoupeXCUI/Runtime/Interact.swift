@@ -74,9 +74,8 @@ extension ElementBox {
         guard let frame = node.frame, !frame.isEmpty else {
             throw LoupeError.failed("\(description) has no frame to click")
         }
-        // Mac frames are global screen points; every other surface reports
-        // window-relative ones.
-        let space: CoordinateSpace = app.target.surface == .mac ? .screenPoints : .windowPoints
+        // Mac and simulator frames are screen points; web frames are viewport-relative.
+        let space: CoordinateSpace = [.mac, .sim].contains(app.target.surface) ? .screenPoints : .windowPoints
         return try await run(
             .click(x: frame.centerX, y: frame.centerY, space: space, viaCursor: true))
     }

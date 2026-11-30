@@ -2,10 +2,13 @@ import Foundation
 
 /// A rectangle in the target's own coordinate space, top-left origin.
 ///
-/// Every surface reports points, not pixels: CSS pixels for the web, AppKit
-/// points for Mac windows, iOS points for the simulator. A caller can therefore
-/// take a coordinate straight out of ``UINode/frame`` and hand it back in a
-/// ``UIAction`` without ever knowing the backing scale.
+/// Every surface reports logical coordinates: AppKit screen points for Mac
+/// windows, screen points for the simulator (including partial-screen windows),
+/// and CSS pixels for the web. To click a Mac or simulator frame's center, use
+/// ``CoordinateSpace/screenPoints`` explicitly (CLI: `click:screen:x,y`). The
+/// default click space is window-relative points; reusing a screen coordinate
+/// with that default adds the selected window's origin a second time. No backing
+/// scale conversion is needed for frame coordinates.
 public struct Frame: Codable, Hashable, Sendable {
     public var x: Double
     public var y: Double
@@ -307,11 +310,13 @@ public struct DescribeOptions: Sendable {
 /// not the capture's pixels; and the accessibility tree reports global screen
 /// coordinates.
 public enum CoordinateSpace: String, Codable, Sendable, CaseIterable {
-    /// Window-relative points, origin at the window's top-left. Matches
-    /// ``Capture/pointSize`` and is the default.
+    /// Window-relative points, origin at the selected window's top-left. This is
+    /// the default input space. Simulator captures cover the entire display,
+    /// so their pointSize need not match the selected app window.
     case windowPoints
-    /// Window-relative pixels of the full-resolution capture. Divide by the
-    /// capture's scale to get points.
+    /// Window-relative backing pixels. Divide by the scale, then add the window
+    /// origin. Simulator full-screenshot pixels instead become screenPoints by
+    /// division alone; they are not windowPixels when the app is windowed.
     case windowPixels
     /// Fractions of the window, 0…1, origin top-left.
     ///
@@ -321,7 +326,7 @@ public enum CoordinateSpace: String, Codable, Sendable, CaseIterable {
     /// token cost sane.
     case normalized
     /// Global screen points, origin at the top-left of the main display. The same
-    /// space as ``UINode/frame`` on macOS.
+    /// space as ``UINode/frame`` on macOS and the simulator.
     case screenPoints
 
     /// Convert a point in this space to global screen points.
