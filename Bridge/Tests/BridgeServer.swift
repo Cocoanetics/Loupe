@@ -207,13 +207,16 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
 
     @MainActor
     func testLiveAnchorIsSubtractedExactlyOnce() throws {
+        let original = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let root = app.coordinate(withNormalizedOffset: .zero)
         // A deliberately offset real XCUI anchor catches zero and double subtraction
         // even on a full-screen device, without sending any touches.
         for origin in [CGPoint(x: 420, y: 80), CGPoint(x: 20, y: 120)] {
             let anchor = root.withOffset(CGVector(dx: origin.x, dy: origin.y))
-            let delivered = AppSession.screenCoordinate(CGPoint(x: 620, y: 380), anchor: anchor)
+            let delivered = AppSession.screenCoordinate(CGPoint(x: 620, y: 380), anchor: anchor, origin: origin)
             XCTAssertEqual(delivered.screenPoint.x, 620, accuracy: 0.01)
             XCTAssertEqual(delivered.screenPoint.y, 380, accuracy: 0.01)
         }
@@ -307,12 +310,409 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     }
 }
 
+/// Finite native audits; never select together with testServe. See Docs/simulator-audits.md.
+final class HeadlessIPadAuditTests: XCTestCase {
+    @MainActor
+    func testResponsiveAudit() throws {
+        executionTimeAllowance = 600
+        let audit = NativeIPadAudit(test: self)
+        addTeardownBlock { @MainActor in try audit.restore() }
+        let session = AppSession(token: "audit")
+        _ = session.handle(Request(headerText: "POST /select HTTP/1.1\r\nx-loupe-token: audit",
+                                     body: try JSONSerialization.data(withJSONObject: ["bundleID": audit.targetID])))
+        // Exercise the compiled production geometry-token and screen-point input path
+        // in this same session, while both apps are still arranged and visible.
+        try audit.run { element in
+            let frame = element.frame
+            let geometry = session.handle(Request(headerText: "POST /geometry HTTP/1.1\r\nx-loupe-token: audit",
+                                                  body: Data()))
+            let token = try XCTUnwrap(geometry.body["token"] as? String)
+            let body: [String: Any] = ["kind": "tap", "x": frame.midX, "y": frame.midY,
+                                       "coordinateSpace": "screenPoints", "geometryToken": token]
+            let reply = session.handle(Request(headerText: "POST /act HTTP/1.1\r\nx-loupe-token: audit",
+                                                body: try JSONSerialization.data(withJSONObject: body)))
+            try audit.require(reply.status == 200, "bridge input rejected: \(reply.body)")
+        }
+    }
+
+    @MainActor
+    func testRefusedNarrowSizing() throws {
+        executionTimeAllowance = 300
+        let audit = NativeIPadAudit(test: self)
+        addTeardownBlock { @MainActor in try audit.restore() }
+        try audit.runRefusal()
+    }
+
+    /// Deterministic guard: a dispatched gesture, unchanged frame, or cropped image
+    /// cannot satisfy the live narrow-window criterion.
+    func testNarrowCriterion() {
+        let full = CGRect(x: 0, y: 0, width: 1180, height: 820)
+        let narrow = CGRect(x: 24, y: 70, width: 375, height: 606)
+        XCTAssertTrue(NativeIPadAudit.isNarrow(narrow, comparedTo: full))
+        XCTAssertFalse(NativeIPadAudit.isNarrow(full, comparedTo: full))
+        XCTAssertFalse(NativeIPadAudit.isNarrow(narrow, comparedTo: narrow))
+        XCTAssertFalse(NativeIPadAudit.isNarrow(CGRect(x: 24, y: 70, width: 700, height: 606), comparedTo: full))
+        XCTAssertFalse(NativeIPadAudit.isNarrow(.zero, comparedTo: full))
+    }
+
+    @MainActor
+    func testScreenshotExtentIncludesImageOrientation() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200), format: format).image { _ in }
+        let pixels = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(AppSession.screenshotPixelSize(UIImage(cgImage: pixels, scale: 2, orientation: .up)),
+                       CGSize(width: 100, height: 200))
+        for orientation: UIImage.Orientation in [.left, .right, .leftMirrored, .rightMirrored] {
+            XCTAssertEqual(AppSession.screenshotPixelSize(UIImage(cgImage: pixels, scale: 2, orientation: orientation)),
+                           CGSize(width: 200, height: 100))
+        }
+    }
+}
+
+/// Complete native recipe, also reproduced in Docs/simulator-audits.md.
+/// Only the optional input closure above depends on Loupe's compiled bridge.
+@MainActor
+private final class NativeIPadAudit {
+    let targetID = "com.cocoanetics.loupe.examples.taskdemo"
+    private let test: XCTestCase
+    private let app = XCUIApplication(bundleIdentifier: "com.cocoanetics.loupe.examples.taskdemo")
+    private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private let modePrefix = "com.apple.settings.multitaskingAndGestures."
+    private var originalOrientation: UIDeviceOrientation?
+    private var originalMode: String?
+    private var originalFrame: CGRect?
+    private var originalInterfaceOrientation: String?
+    private var changedMode = false
+    private var requested = "unchanged"
+
+    init(test: XCTestCase) { self.test = test }
+
+    struct Unverified: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    func require(_ condition: Bool, _ message: String) throws {
+        if !condition {
+            attach("unsupported", string: "requested=\(requested); actual=\(name(XCUIDevice.shared.orientation)); \(message)")
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.name = "unsupported-full-display"
+            screenshot.lifetime = .keepAlways
+            test.add(screenshot)
+            throw Unverified(description: "UNVERIFIED/UNSUPPORTED: " + message)
+        }
+    }
+
+    nonisolated static func isNarrow(_ frame: CGRect, comparedTo full: CGRect) -> Bool {
+        !frame.isEmpty && !frame.isInfinite && !frame.isNull
+            && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) && frame.width <= 600
+            && frame.width < full.width - 1 && (frame.minX > 0 || frame.minY > 0)
+    }
+
+    func run(input: ((XCUIElement) throws -> Void)? = nil) throws {
+        try prepare()
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeLeft, .landscapeRight] {
+            try rotate(orientation)
+            let info = try scene()
+            // Device and interface landscape names are opposite (physical vs content rotation).
+            let expected = orientation == .landscapeLeft ? "landscape-right" :
+                orientation == .landscapeRight ? "landscape-left" : "portrait"
+            try require(info["interfaceOrientation"] as? String == expected, "target refused \(expected) rotation")
+            try capture("full-\(requested)")
+        }
+        // The verified corner recipe uses physical landscape-left. Both landscape
+        // directions above are independently captured; they are not inferred.
+        try rotate(.landscapeLeft)
+        let full = try stable(app)
+        try require(app.staticTexts.matching(identifier: "empty-detail").firstMatch.isHittable,
+                    "fixture must start with two-column detail")
+        try resize(app)
+        try require(Self.isNarrow(try stable(app), comparedTo: full), "target refused actual width <=600pt")
+        try require((try scene()["sceneWidth"] as? Double ?? .infinity) <= 600,
+                    "narrow XCUI bounds must represent the real target scene, not an app-switcher thumbnail")
+
+        // Settings stays visible as a neighbor; no second runner or window handoff.
+        settings.activate()
+        try resize(settings)
+        try require(try stable(settings).width <= 600, "Settings refused narrow neighbor sizing")
+        for side in ["left", "right"] {
+            let display = displayFrame()
+            let settingsFrame = try stable(settings)
+            try move(settings, x: side == "left" ? display.width - settingsFrame.width - 70 : 70, y: 100)
+            app.activate()
+            let targetFrame = try stable(app)
+            try require(targetFrame.width <= 600, "target activation lost narrow size")
+            try move(app, x: side == "left" ? 70 : display.width - targetFrame.width - 70, y: 100)
+            let frame = try stable(app)
+            let neighbor = try stable(settings)
+            try require(Self.isNarrow(frame, comparedTo: full), "narrow arrangement lost: \(frame)")
+            try require(frame.minX > 0 && frame.minY > 0, "requires nonzero x and y origins")
+            try require(side == "left" ? frame.midX < display.midX : frame.midX > display.midX,
+                        "window did not move to requested side")
+            try require(!frame.intersects(neighbor), "neighbor must be visible without overlap")
+            let sentinels = settings.switches.allElementsBoundByIndex.filter { $0.isHittable }
+            try require(!sentinels.isEmpty, "no visible neighboring Settings switches")
+            let prior = sentinels.map { $0.value as? String ?? "unknown" }
+            try require(prior.allSatisfy { ["0", "1"].contains($0) }, "neighbor switch values unavailable")
+            try require(try scene()["horizontalSizeClass"] as? String == "compact", "fixture did not adapt")
+            try require(!app.staticTexts.matching(identifier: "empty-detail").firstMatch.isHittable, "detail did not collapse")
+            try capture("narrow-\(side)-before")
+            let tap = input ?? { element in
+                let rect = element.frame
+                self.coordinate(self.app, CGPoint(x: rect.midX, y: rect.midY)).tap()
+            }
+            try require(app.buttons["Done"].isHittable, "responsive filter must be actionable")
+            try tap(app.buttons["Done"])
+            try require(!app.buttons["task-1"].exists && app.buttons["task-4"].exists,
+                        "target filter did not change")
+            try tap(app.buttons["All"])
+            try require(app.buttons["task-1"].waitForExistence(timeout: 5), "target filter did not restore")
+            try require(sentinels.map { $0.value as? String ?? "unknown" } == prior, "neighbor switches changed")
+            try require(sentinels.allSatisfy(\.isHittable), "neighbor switches lost visibility")
+            try require(try stable(settings) == neighbor, "neighbor bounds changed during target inputs")
+            try capture("narrow-\(side)-after", extra: ["neighborFrame": rect(neighbor),
+                                                       "neighborSwitchesBefore": prior,
+                                                       "neighborSwitchesAfter": sentinels.map { $0.value as? String ?? "unknown" }])
+        }
+    }
+
+    func runRefusal() throws {
+        try prepare()
+        try rotate(.landscapeLeft)
+        app.terminate()
+        app.launchArguments = ["-loupe-audit", "-loupe-audit-minimum"]
+        app.launch()
+        let full = try stable(app)
+        let info = try scene()
+        try require(info["resizingSupported"] as? Bool == true && (info["minimumWidth"] as? Double ?? 0) >= 700,
+                    "runtime does not expose app-owned minimum sizing")
+        try resize(app)
+        let actual = try stable(app)
+        try capture("refused-narrow", extra: ["outcome": "unsupported-narrow-sizing", "before": rect(full)])
+        try require(actual.width >= 700 && !Self.isNarrow(actual, comparedTo: full),
+                    "runtime did not honor fixture minimum width; refusal is unverified")
+    }
+
+    private func prepare() throws {
+        try require(UIDevice.current.userInterfaceIdiom == .pad, "requires dedicated iPad simulator")
+        let orientation = XCUIDevice.shared.orientation
+        try require([.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(orientation),
+                    "initial device orientation must be known")
+        originalOrientation = orientation
+        app.launchArguments = ["-loupe-audit"]
+        app.launch()
+        let initial = try stable(app)
+        try require(initial == displayFrame(), "requires full-screen initial target; actual \(initial), display \(displayFrame())")
+        originalFrame = initial
+        originalInterfaceOrientation = try scene()["interfaceOrientation"] as? String
+        try openModes()
+        let modes = ["fullScreenApps", "windowedApps", "stageManager"].filter { settings.buttons[modePrefix + $0].isSelected }
+        try require(modes.count == 1 && modes[0] != "stageManager", "unknown mode or Stage Manager is outside this recipe")
+        originalMode = modes[0]
+        try require(try stable(settings) == displayFrame(), "Settings must also start full screen")
+        // Mark before the tap so cleanup also runs if verification fails after a mutation.
+        changedMode = true
+        try setMode("windowedApps")
+        app.activate()
+        try capture("initial", extra: ["originalMode": modes[0]])
+    }
+
+    func restore() throws {
+        guard changedMode, let originalMode, let originalOrientation else { return }
+        do {
+            // Mode changes preserve remembered sizes. Explicitly zoom both known
+            // audit windows before restoring the saved mode, then verify again.
+            try fullScreen(app, id: targetID)
+            try fullScreen(settings, id: "com.apple.Preferences")
+            try openModes()
+            try setMode("fullScreenApps")
+            XCUIDevice.shared.orientation = originalOrientation
+            requested = name(originalOrientation)
+            _ = try stable(settings)
+            try setMode(originalMode)
+            try require(try stable(settings) == displayFrame(), "Settings full-screen restoration failed")
+            app.terminate()
+            app.launchArguments = ["-loupe-audit"]
+            app.launch()
+            try require(XCUIDevice.shared.orientation == originalOrientation, "device orientation restoration failed")
+            try require(try stable(app) == originalFrame, "target full-screen restoration failed")
+            try require(try scene()["interfaceOrientation"] as? String == originalInterfaceOrientation,
+                        "target interface orientation restoration failed")
+            try capture("restored", extra: ["restoredMode": originalMode, "cleanup": "passed"])
+        } catch {
+            attach("cleanup-failure", string: "\(error)\n\(settings.debugDescription)\n\(app.debugDescription)")
+            XCTFail("CLEANUP FAILURE (separate from audit outcome): \(error)")
+            throw error
+        }
+    }
+
+    private func openModes() throws {
+        settings.activate()
+        let choice = settings.buttons[modePrefix + "windowedApps"]
+        if !choice.exists {
+            let row = settings.buttons["com.apple.settings.multitaskingAndGestures"]
+            try require(row.waitForExistence(timeout: 10) && row.isHittable, "Multitasking & Gestures is inaccessible")
+            row.tap()
+        }
+        try require(choice.waitForExistence(timeout: 5), "Windowed Apps control unavailable")
+    }
+
+    private func fullScreen(_ target: XCUIApplication, id: String) throws {
+        target.activate()
+        if try stable(target) == displayFrame() { return }
+        let zoom = springboard.otherElements["window-controls:" + id].buttons["Zoom-button"]
+        if !zoom.exists {
+            let controls = springboard.buttons["window-controls:" + id]
+            try require(controls.waitForExistence(timeout: 5) && controls.isHittable, "window controls unavailable for \(id)")
+            controls.tap()
+        }
+        try require(zoom.waitForExistence(timeout: 5) && zoom.isHittable, "public Zoom control unavailable for \(id)")
+        zoom.tap()
+        try require(try stable(target) == displayFrame(), "public Zoom did not restore full screen for \(id)")
+    }
+
+    private func setMode(_ mode: String) throws {
+        let control = settings.buttons[modePrefix + mode]
+        try require(control.exists && control.isHittable, "multitasking control inaccessible: \(mode)")
+        if !control.isSelected { control.tap() }
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: control)
+        try require(XCTWaiter.wait(for: [selected], timeout: 8) == .completed,
+                    "multitasking mode did not change to \(mode)")
+        _ = try stable(settings)
+    }
+
+    private func rotate(_ orientation: UIDeviceOrientation) throws {
+        requested = name(orientation)
+        XCUIDevice.shared.orientation = orientation
+        try require(XCUIDevice.shared.orientation == orientation, "device orientation request refused")
+        _ = try stable(app)
+    }
+
+    private func resize(_ target: XCUIApplication) throws {
+        let before = try stable(target)
+        // Public lower-right corner gesture measured in screen points. This is an
+        // attempted user operation; only subsequent live bounds can establish success.
+        coordinate(target, CGPoint(x: before.maxX - 4, y: before.maxY - 4))
+            .press(forDuration: 0.1, thenDragTo: coordinate(target, CGPoint(x: before.minX + 480, y: before.minY + 650)))
+        let after = try stable(target)
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "corner-resize"
+        screenshot.lifetime = .keepAlways
+        test.add(screenshot)
+        attach("corner-resize-bounds", string: "before=\(before); after=\(after)")
+        attach("window-controls", string: springboard.debugDescription)
+    }
+
+    private func move(_ target: XCUIApplication, x: CGFloat, y: CGFloat) throws {
+        let frame = try stable(target)
+        let start = CGPoint(x: frame.midX, y: frame.minY + 32)
+        coordinate(target, start).press(forDuration: 0.1,
+            thenDragTo: coordinate(target, CGPoint(x: x + frame.width / 2, y: y + 32)))
+        let after = try stable(target)
+        attach("move-bounds", string: "before=\(frame); after=\(after)")
+    }
+
+    private func coordinate(_ target: XCUIApplication, _ point: CGPoint) -> XCUICoordinate {
+        let anchor = target.coordinate(withNormalizedOffset: .zero)
+        // Element.frame and offset vectors use oriented screen points. In landscape
+        // anchor.screenPoint can instead be in fixed portrait display coordinates.
+        let origin = target.frame.origin
+        return anchor.withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
+    }
+
+    private func stable(_ target: XCUIApplication) throws -> CGRect {
+        let deadline = Date().addingTimeInterval(10)
+        var prior = CGRect.null
+        var count = 0
+        while Date() < deadline {
+            let frame = target.windows.firstMatch.frame
+            if !frame.isEmpty && !frame.isInfinite && !frame.isNull && frame == prior { count += 1 } else { count = 0 }
+            if count >= 3 { return frame }
+            prior = frame
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        throw Unverified(description: "app window did not stabilize: \(target.debugDescription)")
+    }
+
+    private func scene() throws -> [String: Any] {
+        let probe = app.otherElements["audit-scene"]
+        try require(probe.waitForExistence(timeout: 5), "target scene diagnostics unavailable")
+        let value = try XCTUnwrap(probe.value as? String)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any])
+    }
+
+    private func displayFrame() -> CGRect {
+        let image = XCUIScreen.main.screenshot().image
+        return CGRect(x: 0, y: 0, width: image.size.width * image.scale / UIScreen.main.scale,
+                      height: image.size.height * image.scale / UIScreen.main.scale)
+    }
+
+    private func capture(_ label: String, extra: [String: Any] = [:]) throws {
+        let before = try stable(app)
+        let beforeApp = app.frame
+        let info = try scene()
+        try require(abs((info["sceneWidth"] as? Double ?? 0) - before.width) < 0.5
+                    && abs((info["sceneHeight"] as? Double ?? 0) - before.height) < 0.5,
+                    "target scene and XCUI window bounds disagree")
+        let screenshot = XCUIScreen.main.screenshot()
+        let pixels = try XCTUnwrap(screenshot.image.cgImage)
+        try require(try stable(app) == before && app.frame == beforeApp, "bounds changed during \(label) capture")
+        try require(try scene()["interfaceOrientation"] as? String == info["interfaceOrientation"] as? String,
+                    "target rotated during capture")
+        let shot = XCTAttachment(screenshot: screenshot)
+        shot.name = label
+        shot.lifetime = .keepAlways
+        test.add(shot)
+        var metadata: [String: Any] = [
+            "device": ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? UIDevice.current.model,
+            "runtime": ProcessInfo.processInfo.operatingSystemVersionString,
+            "testBuild": Bundle(for: HeadlessIPadAuditTests.self).infoDictionary ?? [:],
+            "locale": Locale.current.identifier, "requestedDeviceOrientation": requested,
+            "actualDeviceOrientation": name(XCUIDevice.shared.orientation),
+            "appFrame": rect(beforeApp), "windowFrame": rect(before), "targetScene": info,
+            "screenshotPixels": ["width": screenshot.image.size.width * screenshot.image.scale,
+                                  "height": screenshot.image.size.height * screenshot.image.scale],
+            "rawCGImagePixels": ["width": pixels.width, "height": pixels.height],
+            "screenshotImageOrientation": screenshot.image.imageOrientation.rawValue,
+            "scale": UIScreen.main.scale, "boundsVerifiedBeforeAndAfter": true
+        ]
+        metadata.merge(extra) { _, new in new }
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]),
+                                       uniformTypeIdentifier: "public.json")
+        attachment.name = label + "-metadata"
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+    }
+
+    private func attach(_ label: String, string: String) {
+        let attachment = XCTAttachment(string: string)
+        attachment.name = label
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+    }
+
+    private func rect(_ frame: CGRect) -> [String: CGFloat] {
+        ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
+    }
+
+    private func name(_ value: UIDeviceOrientation) -> String {
+        switch value {
+            case .portrait: return "portrait"
+            case .portraitUpsideDown: return "portrait-upside-down"
+            case .landscapeLeft: return "landscape-left"
+            case .landscapeRight: return "landscape-right"
+            default: return "unknown"
+        }
+    }
+}
+
 /// Whichever app the host asked for, kept between requests.
 @MainActor
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-screen-geometry-20261130-2"
+    static let revision = "loupe-screen-geometry-20261130-3"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -453,8 +853,8 @@ private final class AppSession {
     /// UIScreen supplies display metrics only. Never consult the runner's scene orientation.
     private func geometry(app: XCUIApplication?, bundleID: String?) -> [String: Any] {
         let screen = UIScreen.main
-        let pixels = XCUIScreen.main.screenshot().image.cgImage
-        let extent = CGRect(x: 0, y: 0, width: pixels?.width ?? 0, height: pixels?.height ?? 0)
+        let pixels = Self.screenshotPixelSize(XCUIScreen.main.screenshot().image)
+        let extent = CGRect(origin: .zero, size: pixels)
         let scale = screen.scale
         let native = screen.nativeBounds.size
         let verified = scale.isFinite && scale > 0 && Self.valid(extent)
@@ -500,6 +900,13 @@ private final class AppSession {
                                   "reason": verified ? "native display pixels match full framebuffer" :
                                     "display metrics do not match the current framebuffer"]
         ]
+    }
+
+    /// XCUI can supply portrait CGImage storage plus a landscape UIImage orientation.
+    /// UIImage.size includes that orientation; cgImage dimensions alone transpose
+    /// the observed display and incorrectly reject valid landscape screen points.
+    static func screenshotPixelSize(_ image: UIImage) -> CGSize {
+        CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
     }
 
     private static func signature(_ geometry: [String: Any]) throws -> String {
@@ -609,7 +1016,7 @@ private final class AppSession {
             throw BridgeError("input point is outside the live simulator display")
         }
         let anchor = app.coordinate(withNormalizedOffset: .zero)
-        return Self.screenCoordinate(CGPoint(x: x, y: y), anchor: anchor)
+        return Self.screenCoordinate(CGPoint(x: x, y: y), anchor: anchor, origin: app.frame.origin)
     }
 
     /// Coordinate input includes both endpoints, matching normalized input's 0…1 contract.
@@ -619,9 +1026,10 @@ private final class AppSession {
             && point.y >= bounds.minY && point.y <= bounds.maxY
     }
 
-    /// XCUI anchors need not be at display zero, even when the app root spans the display.
-    static func screenCoordinate(_ point: CGPoint, anchor: XCUICoordinate) -> XCUICoordinate {
-        let origin = anchor.screenPoint
+    /// The zero anchor's element frame supplies its origin in oriented screen points.
+    /// anchor.screenPoint can be fixed portrait coordinates in landscape; mixing
+    /// those spaces sends a valid window touch into another app or a system gesture.
+    static func screenCoordinate(_ point: CGPoint, anchor: XCUICoordinate, origin: CGPoint) -> XCUICoordinate {
         return anchor.withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
     }
 
@@ -641,7 +1049,9 @@ private final class AppSession {
         let bounds = CGRect(x: raw["x"]!, y: raw["y"]!, width: raw["width"]!, height: raw["height"]!)
         let inset = min(24, min(bounds.width, bounds.height) / 4)
         let safe = bounds.insetBy(dx: inset, dy: inset)
-        guard safe.contains(start.screenPoint), safe.contains(end.screenPoint) else {
+        let first = CGPoint(x: try request.double("x"), y: try request.double("y"))
+        let last = CGPoint(x: first.x + dx, y: first.y + dy)
+        guard safe.contains(first), safe.contains(last) else {
             throw BridgeError("swipe must stay inside the selected window's safe visible bounds")
         }
         start.press(forDuration: 0.05, thenDragTo: end)
