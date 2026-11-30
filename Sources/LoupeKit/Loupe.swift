@@ -207,6 +207,11 @@ public enum Loupe {
             let containers: Set<String> = ["window", "group", "list", "other", "menu"]
             let actionable = all.filter { node in
                 guard let frame = node.frame, !frame.isEmpty else { return false }
+                if let crop = shot.crop?.points {
+                    let bounds = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+                    let rect = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+                    guard bounds.intersects(rect) else { return false }
+                }
                 // The menu bar lives outside the window, so numbering it would put
                 // badges on top of unrelated pixels. Drive menus by name instead.
                 if node.id.hasPrefix("mb") { return false }
@@ -219,10 +224,11 @@ public enum Loupe {
                 return !node.actions.isEmpty || node.role == "textfield" || node.role == "cell"
             }
 
-            // Frames are screen points on macOS; the capture starts at the window's
-            // origin, so subtract it. Web and simulator frames already start there.
-            let origin: Frame? =
-                target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil
+            // An applied crop names its actual origin in the tree's point space,
+            // including clamping. Uncropped simulator images start at display zero;
+            // uncropped Mac captures start at the selected window's screen origin.
+            let origin = shot.crop?.points
+                ?? (target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil)
 
             let annotations = actionable.prefix(maxElements).enumerated().map { index, node in
                 Annotation(
