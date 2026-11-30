@@ -156,12 +156,14 @@ struct ActionRequest {
     var open: String?
     var launch: String?
     var eval: String?
+    var steps: [String]?
 
     /// The steps in the order a form actually wants them: get to the right place,
     /// activate, put values in, then point and type. The same ordering the CLI
     /// uses, and for the same reason — pressing before setting submits an empty
-    /// form.
+    /// form. Explicit ordered steps take precedence over the individual arguments.
     func actions() throws -> [UIAction] {
+        if let steps, !steps.isEmpty { return try steps.map(UIAction.parse(step:)) }
         var out: [UIAction] = []
         out += try arrivalActions()
         out += try elementActions()

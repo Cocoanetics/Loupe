@@ -57,8 +57,9 @@ extension UIAction {
             case "type": return .type(try EnvironmentInterpolation.expand(argument))
             case "key": return .key(argument)
             case "scroll":
-                let (dx, dy) = try numberPair(argument: argument, raw: raw)
-                return .scroll(dx: dx, dy: dy)
+                let parts = argument.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+                let (dx, dy) = try numberPair(argument: String(parts[0]), raw: raw)
+                return .scroll(dx: dx, dy: dy, node: parts.count == 2 ? String(parts[1]) : nil)
             default: return nil
         }
     }
@@ -177,7 +178,8 @@ extension UIAction {
                 return "\(viaCursor ? "cursorclick" : "click"):\(space.stepPrefix)\(x),\(y)"
             case .type(let text): return "type:\(text)"
             case .key(let key): return "key:\(key)"
-            case .scroll(let dx, let dy): return "scroll:\(dx),\(dy)"
+            case .scroll(let dx, let dy, let node):
+                return "scroll:\(dx),\(dy)" + (node.map { "@\($0)" } ?? "")
             case .navigate(let url): return "open:\(url)"
             case .evaluate(let script): return "eval:\(script)"
             case .launch(let app): return "launch:\(app)"

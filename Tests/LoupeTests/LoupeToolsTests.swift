@@ -7,6 +7,33 @@ import Testing
 @Suite("Composable tool set")
 struct LoupeToolsTests {
 
+    @Test func actingToolOffersAndParsesOrderedSteps() async throws {
+        let tools = LoupeTools()
+        let schema = await tools.mcpToolMetadata.first { $0.name == "loupe_act" }
+        #expect(schema?.parameters.contains { $0.name == "steps" } == true)
+        // Exercise the generated MCP binder as well as the parser, without acquiring a UI driver.
+        do {
+            _ = try await tools.callTool("loupe_act", arguments: [
+                "target": .string("invalid-target"), "steps": .array([.string("scroll:bad@sidebar")])
+            ])
+            Issue.record("malformed step was accepted")
+        } catch {
+            #expect(String(describing: error).contains("needs two numbers"))
+        }
+    }
+
+    @Test func orderedActionsPreserveTargetsAndOverrideIndividualArguments() throws {
+        let steps = ["scroll:0,300@sidebar", "press:Save", "scroll:0,-300@sidebar"]
+        let actions = try ActionRequest(press: "ignored", scroll: "bad", steps: steps).actions()
+        #expect(actions.map(\.step) == ["scroll:0.0,300.0@sidebar", "press:Save", "scroll:0.0,-300.0@sidebar"])
+        guard case .scroll(let dx, let dy, let node) = actions[0] else {
+            Issue.record("targeted scroll was lost")
+            return
+        }
+        #expect(dx == 0 && dy == 300 && node == "sidebar")
+        #expect(try ActionRequest(press: "Save", steps: []).actions().map(\.step) == ["press:Save"])
+    }
+
     @Test func offersEveryToolByDefault() async {
         let names = await LoupeTools().mcpToolMetadata.map(\.name)
         #expect(names.contains("loupe_capture"))

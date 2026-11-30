@@ -261,7 +261,7 @@ struct ScrollTests {
 
     @Test("scroll still takes a distance")
     func distance() throws {
-        guard case .scroll(let dx, let dy) = try UIAction.parse(step: "scroll:0,-400") else {
+        guard case .scroll(let dx, let dy, _) = try UIAction.parse(step: "scroll:0,-400") else {
             Issue.record("not scroll"); return
         }
         #expect(dx == 0)

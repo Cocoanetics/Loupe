@@ -57,7 +57,9 @@ enum HostRoute {
             case .setValue(let node, let value): return ["setValue": .string("\(node)=\(value)")]
             case .type(let text): return ["type": .string(text)]
             case .key(let key): return ["key": .string(key)]
-            case .scroll(let dx, let dy): return ["scroll": .string("\(dx),\(dy)")]
+            case .scroll(let dx, let dy, let node):
+                if node != nil { return ["steps": .array([.string(action.step)])] }
+                return ["scroll": .string("\(dx),\(dy)")]
             case .navigate(let url): return ["open": .string(url)]
             case .launch(let app): return ["launch": .string(app)]
             case .click(let x, let y, let space, let viaCursor):
