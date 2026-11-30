@@ -372,6 +372,22 @@ final class HeadlessIPadAuditTests: XCTestCase {
         XCTAssertFalse(NativeIPadAudit.isNarrow(.zero, comparedTo: full))
     }
 
+    func testRefusalRequiresObservedMinimum() {
+        let full = CGRect(x: 0, y: 0, width: 1180, height: 820)
+        func accepted(_ width: CGFloat, minimum: CGFloat = 700, baseline: CGRect? = nil) -> Bool {
+            NativeIPadAudit.isMinimumWidthRefusal(CGRect(x: 240, y: 50, width: width, height: 606),
+                                                  comparedTo: baseline ?? full, minimumWidth: minimum)
+        }
+        XCTAssertTrue(accepted(700))
+        XCTAssertTrue(accepted(700.5)) // Allow sub-point measurement rounding.
+        XCTAssertFalse(accepted(1180)) // A missed handle must not prove refusal.
+        XCTAssertFalse(accepted(900)) // A partial resize has not reached the limit.
+        XCTAssertFalse(accepted(699))
+        XCTAssertFalse(accepted(375))
+        XCTAssertFalse(accepted(700, baseline: CGRect(x: 0, y: 0, width: 700, height: 820)))
+        XCTAssertFalse(accepted(700, minimum: .nan))
+    }
+
     @MainActor
     func testScreenshotExtentIncludesImageOrientation() throws {
         let format = UIGraphicsImageRendererFormat()
@@ -494,6 +510,18 @@ private final class NativeIPadAudit {
         }
     }
 
+    // A no-op or a merely partial resize is unverified, not proof that the app
+    // enforced its restriction. Require a reduction to the reported minimum.
+    nonisolated static func isMinimumWidthRefusal(_ frame: CGRect, comparedTo full: CGRect,
+                                                 minimumWidth: CGFloat) -> Bool {
+        [frame, full].allSatisfy { rect in
+            !rect.isEmpty && !rect.isInfinite && !rect.isNull
+                && [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite)
+        } && minimumWidth.isFinite && minimumWidth >= 700
+            && frame.width < full.width - 1
+            && frame.width >= minimumWidth && frame.width <= minimumWidth + 1
+    }
+
     func runRefusal() throws {
         try prepare()
         try rotate(.landscapeLeft)
@@ -502,13 +530,15 @@ private final class NativeIPadAudit {
         app.launch()
         let full = try stable(app)
         let info = try scene()
-        try require(info["resizingSupported"] as? Bool == true && (info["minimumWidth"] as? Double ?? 0) >= 700,
+        let minimum = CGFloat(info["minimumWidth"] as? Double ?? 0)
+        try require(info["resizingSupported"] as? Bool == true && minimum.isFinite && minimum >= 700,
                     "runtime does not expose app-owned minimum sizing")
         try resize(app)
         let actual = try stable(app)
-        try capture("refused-narrow", extra: ["outcome": "unsupported-narrow-sizing", "before": rect(full)])
-        try require(actual.width >= 700 && !Self.isNarrow(actual, comparedTo: full),
-                    "runtime did not honor fixture minimum width; refusal is unverified")
+        try require(Self.isMinimumWidthRefusal(actual, comparedTo: full, minimumWidth: minimum),
+                    "resize did not reach reported minimum \(minimum)pt from \(full) to \(actual); refusal is unverified")
+        try capture("refused-narrow", extra: ["outcome": "unsupported-narrow-sizing", "before": rect(full),
+                                             "observedMinimumWidth": minimum])
     }
 
     private func prepare() throws {

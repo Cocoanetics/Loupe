@@ -61,12 +61,14 @@ xcodebuild test -project Bridge/LoupeBridge.xcodeproj -scheme LoupeBridge \
 Run this command in the foreground. Never select the whole scheme: `testServe`
 is intentionally long-lived. Separately select
 `HeadlessIPadAuditTests/testRefusedNarrowSizing` for the fixture's app-owned
-700-point minimum-width case, and `testNarrowCriterion` and
+700-point minimum-width case, and `testNarrowCriterion`, `testRefusalRequiresObservedMinimum` and
 `testScreenshotExtentIncludesImageOrientation` for deterministic guards. A
 missing runtime, inaccessible control, full-screen-only app or refused narrow
 width is an explicit unsupported/unverified error, never a passing narrow audit.
-The refusal case passes only when that refusal is actually observed; it does not
-count as a successful narrow audit.
+The refusal case passes only after the window demonstrably shrinks to within
+one point above the app-reported minimum. An unchanged window or a partial
+resize is unverified; no refusal outcome is emitted until this guard passes.
+An observed refusal does not count as a successful narrow audit.
 The preparation case is not an audit: it deliberately establishes a known
 orientation on the dedicated fixture rather than claiming to reconstruct an
 unknown one. The responsive audit independently checks that orientation and the
@@ -152,7 +154,12 @@ application is missing or already foreground, report that case as unverified.
 An observer failure or skipped setup cannot be counted as headlessness proof.
 
 Save the observer source below outside the checkout as `ObserveAudit.swift`,
-compile it with `swiftc ObserveAudit.swift -o ObserveAudit`, then run:
+compile it with `swiftc ObserveAudit.swift -o ObserveAudit`, then run
+`./ObserveAudit --self-test` to check delayed-event classification before the
+audit commands below. These synthetic regressions do not prove host headlessness.
+Notification identities are checked independently of sampled state: a transient
+activation or closed-mode launch remains a violation after focus returns or the
+app terminates.
 
 ```sh
 ./ObserveAudit closed "$AUDIT_BUILD/host-closed-cold.jsonl" /usr/bin/xcodebuild test \
@@ -168,21 +175,61 @@ compile it with `swiftc ObserveAudit.swift -o ObserveAudit`, then run:
 import AppKit
 import Foundation
 
+let simulatorID = "com.apple.iphonesimulator"
+func violated(mode: String, kind: String, appID: String?, initialFront: String?, frontID: String?,
+              simulatorRunning: Bool, simulatorActive: Bool) -> Bool {
+    let forbiddenActivation = kind == NSWorkspace.didActivateApplicationNotification.rawValue
+        && (appID == simulatorID || appID != initialFront)
+    let forbiddenLaunch = mode == "closed" && kind == NSWorkspace.didLaunchApplicationNotification.rawValue
+        && appID == simulatorID
+    return forbiddenActivation || forbiddenLaunch || frontID != initialFront || simulatorActive
+        || (mode == "closed" && simulatorRunning)
+}
+
 // Usage: ObserveAudit closed|background|observe log.jsonl /usr/bin/xcodebuild test ...
 let args = CommandLine.arguments
+if args.count == 2 && args[1] == "--self-test" {
+    let baseline = "audit.original-frontmost"
+    // Event identity survives delayed callbacks; all snapshots below have
+    // already returned to the original foreground app with Simulator inactive.
+    let cases: [(String, String, String?, Bool, Bool)] = [
+        ("background", NSWorkspace.didActivateApplicationNotification.rawValue, simulatorID, true, true),
+        ("closed", NSWorkspace.didActivateApplicationNotification.rawValue, simulatorID, false, true),
+        ("closed", NSWorkspace.didLaunchApplicationNotification.rawValue, simulatorID, false, true),
+        ("background", NSWorkspace.didActivateApplicationNotification.rawValue, "audit.other-app", true, true),
+        ("background", NSWorkspace.didLaunchApplicationNotification.rawValue, simulatorID, true, false),
+        ("background", NSWorkspace.didActivateApplicationNotification.rawValue, baseline, true, false),
+        ("closed", NSWorkspace.didTerminateApplicationNotification.rawValue, simulatorID, false, false),
+        ("closed", "sample", nil, true, true),
+        ("closed", "sample", nil, false, false)
+    ]
+    for (mode, kind, appID, running, expected) in cases {
+        guard violated(mode: mode, kind: kind, appID: appID, initialFront: baseline, frontID: baseline,
+                       simulatorRunning: running, simulatorActive: false) == expected else {
+            print("FAIL: \(mode) \(kind) \(appID ?? "none")")
+            exit(1)
+        }
+    }
+    guard violated(mode: "background", kind: "sample", appID: nil, initialFront: baseline, frontID: baseline,
+                   simulatorRunning: true, simulatorActive: true),
+          violated(mode: "background", kind: "sample", appID: nil, initialFront: baseline, frontID: "audit.other-app",
+                   simulatorRunning: true, simulatorActive: false) else { exit(1) }
+    print("PASS: \(cases.count + 2) host observer classification regressions")
+    exit(0)
+}
 guard args.count >= 4, ["closed", "background", "observe"].contains(args[1]) else { exit(64) }
 let mode = args[1]
 FileManager.default.createFile(atPath: args[2], contents: nil)
 let log = try FileHandle(forWritingTo: URL(fileURLWithPath: args[2]))
 let workspace = NSWorkspace.shared
-let simulatorID = "com.apple.iphonesimulator"
 let initialFront = workspace.frontmostApplication?.bundleIdentifier
 var violations = 0
 func record(_ kind: String, _ app: NSRunningApplication? = nil) {
     let front = workspace.frontmostApplication
     let simulators = workspace.runningApplications.filter { $0.bundleIdentifier == simulatorID }
-    if front?.bundleIdentifier != initialFront || simulators.contains(where: \.isActive)
-        || (mode == "closed" && !simulators.isEmpty) { violations += 1 }
+    if violated(mode: mode, kind: kind, appID: app?.bundleIdentifier, initialFront: initialFront,
+                frontID: front?.bundleIdentifier, simulatorRunning: !simulators.isEmpty,
+                simulatorActive: simulators.contains(where: \.isActive)) { violations += 1 }
     let row: [String: Any] = ["time": Date().timeIntervalSince1970, "event": kind, "mode": mode,
         "app": app?.bundleIdentifier ?? "unknown", "pid": app?.processIdentifier ?? 0,
         "frontmost": front?.bundleIdentifier ?? "unknown", "frontPID": front?.processIdentifier ?? 0,
@@ -377,6 +424,18 @@ private final class NativeIPadAudit {
         }
     }
 
+    // A no-op or a merely partial resize is unverified, not proof that the app
+    // enforced its restriction. Require a reduction to the reported minimum.
+    nonisolated static func isMinimumWidthRefusal(_ frame: CGRect, comparedTo full: CGRect,
+                                                 minimumWidth: CGFloat) -> Bool {
+        [frame, full].allSatisfy { rect in
+            !rect.isEmpty && !rect.isInfinite && !rect.isNull
+                && [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite)
+        } && minimumWidth.isFinite && minimumWidth >= 700
+            && frame.width < full.width - 1
+            && frame.width >= minimumWidth && frame.width <= minimumWidth + 1
+    }
+
     func runRefusal() throws {
         try prepare()
         try rotate(.landscapeLeft)
@@ -385,13 +444,15 @@ private final class NativeIPadAudit {
         app.launch()
         let full = try stable(app)
         let info = try scene()
-        try require(info["resizingSupported"] as? Bool == true && (info["minimumWidth"] as? Double ?? 0) >= 700,
+        let minimum = CGFloat(info["minimumWidth"] as? Double ?? 0)
+        try require(info["resizingSupported"] as? Bool == true && minimum.isFinite && minimum >= 700,
                     "runtime does not expose app-owned minimum sizing")
         try resize(app)
         let actual = try stable(app)
-        try capture("refused-narrow", extra: ["outcome": "unsupported-narrow-sizing", "before": rect(full)])
-        try require(actual.width >= 700 && !Self.isNarrow(actual, comparedTo: full),
-                    "runtime did not honor fixture minimum width; refusal is unverified")
+        try require(Self.isMinimumWidthRefusal(actual, comparedTo: full, minimumWidth: minimum),
+                    "resize did not reach reported minimum \(minimum)pt from \(full) to \(actual); refusal is unverified")
+        try capture("refused-narrow", extra: ["outcome": "unsupported-narrow-sizing", "before": rect(full),
+                                             "observedMinimumWidth": minimum])
     }
 
     private func prepare() throws {
@@ -644,6 +705,14 @@ warning about Info.plist orientation support was also present in the unchanged
 fixture feasibility run; no project, runner build or CI settings were changed.
 The code accepts an original Windowed Apps mode, but restoration from that
 original mode has not been verified by these passing runs.
+
+Review hardening reran `testRefusedNarrowSizing` and
+`testRefusalRequiresObservedMinimum` on the same configuration (two passes, no
+skips). The window shrank from 1180 to the reported 700-point minimum and restored
+portrait full-screen bounds `(0, 0, 820, 1180)` and Full Screen Apps mode, with
+`cleanup: passed`. The observer's eleven synthetic classification checks passed;
+substituting the old sampled-state-only decision fails the delayed Simulator
+activation case. This is regression coverage, not additional host matrix proof.
 
 This installation provides DeviceHub.app (`com.apple.dt.Devices`) rather than a
 discoverable Simulator.app. The host logs identify that distinction. A run with
