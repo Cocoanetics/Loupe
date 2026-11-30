@@ -50,12 +50,18 @@ extension Bridge {
         _ requested: SimulatorOrientation?, timeout: TimeInterval,
         request: (String, SimulatorOrientation?, TimeInterval) async throws -> SimulatorOrientationResult
     ) async throws -> SimulatorOrientationResult {
+        try await pollOrientation(requested, timeout: timeout, clock: ContinuousClock(), request: request)
+    }
+
+    static func pollOrientation<Timing: Clock>(
+        _ requested: SimulatorOrientation?, timeout: TimeInterval, clock: Timing,
+        request: (String, SimulatorOrientation?, TimeInterval) async throws -> SimulatorOrientationResult
+    ) async throws -> SimulatorOrientationResult where Timing.Duration == Duration {
         try SimDriver.validateOrientationTimeout(timeout)
-        let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(timeout))
         var prior: SimulatorState?
         var last: SimulatorState?
-        var stableSince: ContinuousClock.Instant?
+        var stableSince: Timing.Instant?
         do {
             var first = true
             while clock.now < deadline {
@@ -87,7 +93,7 @@ extension Bridge {
                     stableSince = nil
                 }
                 let delay = min(Duration.milliseconds(200), clock.now.duration(to: deadline))
-                if delay > .zero { try await Task.sleep(for: delay) }
+                if delay > .zero { try await clock.sleep(until: clock.now.advanced(by: delay), tolerance: nil) }
             }
             throw LoupeError.timeout("orientation readback did not settle within \(timeout)s")
         } catch is CancellationError {
