@@ -102,17 +102,25 @@ extension SimDriver {
     /// frame. `XCUICoordinate` then delivers a real touch, which is also why
     /// gestures and scrolling work rather than being approximated.
     func performViaBridge(_ action: UIAction) async throws -> ActionResult? {
-        let bridge = try await bridge()
+        try await performViaBridge(action, via: bridge())
+    }
+
+    /// Injectable connection; conversion and transport are the production action path.
+    func performViaBridge(_ action: UIAction, via bridge: Bridge) async throws -> ActionResult? {
         switch action {
             case .press(let node):
+                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
-                let message = try await bridge.perform(
+                try requireVisible(target.point, in: geometry)
+                let message = try await deliver(geometry, via: bridge,
                     kind: "tap", extra: ["x": target.point.x, "y": target.point.y])
                 return ActionResult(message: "\(message) \(describe(target.node))")
 
             case .setValue(let node, let value):
+                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
-                let message = try await bridge.perform(
+                try requireVisible(target.point, in: geometry)
+                let message = try await deliver(geometry, via: bridge,
                     kind: "tapAndType",
                     extra: ["x": target.point.x, "y": target.point.y, "text": value])
                 return ActionResult(
@@ -128,10 +136,9 @@ extension SimDriver {
                 return ActionResult(message: "\(message): \(key)")
 
             case .click(let x, let y, let space, _):
-                // Device points are what the bridge speaks, so only normalized
-                // coordinates need converting.
-                let point = try await devicePoint(x: x, y: y, space: space, via: bridge)
-                let message = try await bridge.perform(
+                let geometry = try await inputGeometry(via: bridge)
+                let point = try devicePoint(x: x, y: y, space: space, geometry: geometry)
+                let message = try await deliver(geometry, via: bridge,
                     kind: "tap", extra: ["x": point.x, "y": point.y])
                 return ActionResult(message: "\(message) at (\(Int(point.x)), \(Int(point.y)))")
 
@@ -144,31 +151,21 @@ extension SimDriver {
         -> ActionResult? {
         switch action {
             case .scroll(let dx, let dy):
-                let bounds = try await screenBounds(via: bridge)
-                let message = try await bridge.perform(
-                    kind: "swipe",
-                    extra: [
-                        "x": bounds.midX, "y": bounds.midY,
-                        // A swipe moves content the way the finger goes, so a
-                        // request to scroll down drags upward.
-                        "dx": -dx, "dy": -dy
-                    ])
+                let geometry = try await inputGeometry(via: bridge)
+                let message = try await scroll(dx: dx, dy: dy, geometry: geometry, via: bridge)
                 return ActionResult(message: message)
 
             case .scrollTo(let node):
-                // XCUI scrolls implicitly when it taps, so revealing something is
-                // a swipe toward it from the middle of the screen.
+                let geometry = try await inputGeometry(via: bridge)
                 let target = try await locate(node, via: bridge)
-                let bounds = try await screenBounds(via: bridge)
-                if bounds.contains(target.point) {
+                let bounds = try safeBounds(geometry)
+                let frame = target.node.frame!
+                if bounds.contains(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)) {
                     return ActionResult(message: "\(describe(target.node)) is already on screen")
                 }
-                let message = try await bridge.perform(
-                    kind: "swipe",
-                    extra: [
-                        "x": bounds.midX, "y": bounds.midY,
-                        "dx": 0.0, "dy": target.point.y > bounds.midY ? -300.0 : 300.0
-                    ])
+                let dx = target.point.x < bounds.minX ? -300.0 : (target.point.x > bounds.maxX ? 300.0 : 0)
+                let dy = target.point.y < bounds.minY ? -300.0 : (target.point.y > bounds.maxY ? 300.0 : 0)
+                let message = try await scroll(dx: dx, dy: dy, geometry: geometry, via: bridge)
                 return ActionResult(message: "\(message) toward \(describe(target.node))")
 
             default:
@@ -186,7 +183,7 @@ extension SimDriver {
         guard let node = Self.match(needle, in: all) else {
             throw LoupeError.nodeNotFound(needle)
         }
-        guard let frame = node.frame, !frame.isEmpty else {
+        guard let frame = node.frame, SimulatorGeometry.valid(frame) else {
             throw LoupeError.failed("'\(needle)' has no frame to tap")
         }
         return (node, CGPoint(x: frame.centerX, y: frame.centerY))
@@ -205,27 +202,57 @@ extension SimDriver {
     }
 
     private func devicePoint(
-        x: Double, y: Double, space: CoordinateSpace, via bridge: Bridge
-    ) async throws -> CGPoint {
-        switch space {
-            case .normalized:
-                let bounds = try await screenBounds(via: bridge)
-                return CGPoint(x: bounds.width * x, y: bounds.height * y)
-            case .windowPixels:
-                let scale = try await ensureReady().scale
-                return CGPoint(x: x / scale, y: y / scale)
-            case .windowPoints, .screenPoints:
-                // A simulator has one window filling the screen, so these agree.
-                return CGPoint(x: x, y: y)
+        x: Double, y: Double, space: CoordinateSpace, geometry: SimulatorGeometry
+    ) throws -> CGPoint {
+        guard x.isFinite, y.isFinite else { throw LoupeError.failed("input coordinates must be finite") }
+        if space == .normalized, !(0...1).contains(x) || !(0...1).contains(y) {
+            throw LoupeError.failed("normalized input must be in 0…1")
+        }
+        let window = try space == .screenPoints ? geometry.displayFrame : geometry.requireWindow().frame
+        if space == .windowPixels, !geometry.scaleVerification.verified {
+            throw LoupeError.failed("window pixel input requires a verified backing scale")
+        }
+        let point = space.toScreenPoint(x: x, y: y, windowFrame: window, backingScale: geometry.backingScale)
+        let result = CGPoint(x: point.x, y: point.y)
+        if space != .screenPoints { try requireVisible(result, in: geometry) }
+        return result
+    }
+
+    private func requireVisible(_ point: CGPoint, in geometry: SimulatorGeometry) throws {
+        let window = try geometry.requireWindow()
+        let frame = window.visibleBounds!
+        guard CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height).contains(point) else {
+            throw LoupeError.failed("input point is outside the selected window's visible bounds")
         }
     }
 
-    private func screenBounds(via bridge: Bridge) async throws -> CGRect {
-        let roots = try await bridge.describe()
-        guard let frame = roots.first?.frame ?? roots.first?.children.first?.frame else {
-            throw LoupeError.failed("the bridge reported no screen bounds")
-        }
+    private func safeBounds(_ geometry: SimulatorGeometry) throws -> CGRect {
+        let frame = try geometry.requireWindow().visibleBounds!
+        // Stay away from system window controls and resize handles on every side.
+        let inset = min(24, min(frame.width, frame.height) / 4)
         return CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+            .insetBy(dx: inset, dy: inset)
+    }
+
+    private func scroll(
+        dx: Double, dy: Double, geometry: SimulatorGeometry, via bridge: Bridge
+    ) async throws -> String {
+        guard dx.isFinite, dy.isFinite else { throw LoupeError.failed("scroll deltas must be finite") }
+        let bounds = try safeBounds(geometry)
+        let endX = min(bounds.maxX - 1, max(bounds.minX, bounds.midX - dx))
+        let endY = min(bounds.maxY - 1, max(bounds.minY, bounds.midY - dy))
+        return try await deliver(geometry, via: bridge, kind: "swipe", extra: [
+            "x": bounds.midX, "y": bounds.midY, "dx": endX - bounds.midX, "dy": endY - bounds.midY
+        ])
+    }
+
+    private func deliver(
+        _ geometry: SimulatorGeometry, via bridge: Bridge, kind: String, extra: [String: Any]
+    ) async throws -> String {
+        var body = extra
+        body["geometryToken"] = geometry.token
+        body["coordinateSpace"] = "screenPoints"
+        return try await bridge.perform(kind: kind, extra: body)
     }
 
     private func describe(_ node: UINode) -> String {

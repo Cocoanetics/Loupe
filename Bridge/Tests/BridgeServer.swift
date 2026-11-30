@@ -160,12 +160,110 @@ final class BridgeServer: XCTestCase {
     }
 }
 
+/// Finite tests selected independently of the long-lived testServe session.
+final class BridgeCoordinateDeliveryTests: XCTestCase {
+    private let targetID = "com.cocoanetics.loupe.examples.taskdemo"
+
+    @MainActor
+    func testLiveAnchorIsSubtractedExactlyOnce() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let root = app.coordinate(withNormalizedOffset: .zero)
+        // A deliberately offset real XCUI anchor catches zero and double subtraction
+        // even on a full-screen device, without sending any touches.
+        for origin in [CGPoint(x: 420, y: 80), CGPoint(x: 20, y: 120)] {
+            let anchor = root.withOffset(CGVector(dx: origin.x, dy: origin.y))
+            let delivered = AppSession.screenCoordinate(CGPoint(x: 620, y: 380), anchor: anchor)
+            XCTAssertEqual(delivered.screenPoint.x, 620, accuracy: 0.01)
+            XCTAssertEqual(delivered.screenPoint.y, 380, accuracy: 0.01)
+        }
+    }
+
+    /// Install Examples/TaskDemo on the dedicated simulator before running this case.
+    @MainActor
+    func testTargetControlChangesThroughActionHandler() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        app.launch()
+        defer { app.terminate() }
+        let session = AppSession(token: "test")
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        try addTask(app, session: session)
+    }
+
+    /// Reuse an already arranged partial-screen TaskDemo beside Settings. This
+    /// case never launches or activates either app: setup/teardown is the native
+    /// window-audit fixture's responsibility, not a screenshot crop or resize API.
+    @MainActor
+    func testPartialWindowProtectsNeighbor() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        let neighbor = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        try XCTSkipUnless(app.state == .runningForeground && neighbor.state == .runningForeground,
+                          "requires TaskDemo and Settings visible together on a dedicated iPad")
+        let session = AppSession(token: "test")
+        _ = session.handle(request("/select", ["bundleID": targetID]))
+        let geometry = session.handle(request("/geometry"))
+        let windows = try XCTUnwrap(geometry.body["windows"] as? [[String: Any]])
+        let selected = try XCTUnwrap(windows.first { $0["id"] as? String == geometry.body["selectedWindowID"] as? String })
+        let frame = try XCTUnwrap(selected["frame"] as? [String: Double])
+        try XCTSkipUnless((frame["x"] ?? 0) > 0 || (frame["y"] ?? 0) > 0,
+                          "requires a partial-screen window with a nonzero origin")
+        let sentinel = neighbor.switches.firstMatch
+        try XCTSkipUnless(sentinel.exists && sentinel.isHittable, "Settings must expose a visible neighboring switch")
+        let prior = try XCTUnwrap(sentinel.value as? String)
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        before.name = "partial-window-before"
+        before.lifetime = .keepAlways
+        add(before)
+        try addTask(app, session: session)
+        XCTAssertEqual(sentinel.value as? String, prior, "neighboring app must not receive the target touch")
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        after.name = "partial-window-after"
+        after.lifetime = .keepAlways
+        add(after)
+        let metadata = XCTAttachment(data: try JSONSerialization.data(withJSONObject: geometry.body),
+                                     uniformTypeIdentifier: "public.json")
+        metadata.name = "partial-window-geometry"
+        metadata.lifetime = .keepAlways
+        add(metadata)
+    }
+
+    @MainActor
+    private func addTask(_ app: XCUIApplication, session: AppSession) throws {
+        let title = "Coordinate delivery \(UUID().uuidString.prefix(8))"
+        try deliver(app.buttons["add-task"], kind: "tap", session: session)
+        XCTAssertTrue(app.textFields["new-title"].waitForExistence(timeout: 5), "target Add Task control must change")
+        try deliver(app.textFields["new-title"], kind: "tapAndType", session: session, text: title)
+        XCTAssertEqual(app.textFields["new-title"].value as? String, title)
+        try deliver(app.buttons["save-task"], kind: "tap", session: session)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5), "the intended app must contain the new task")
+    }
+
+    @MainActor
+    private func deliver(_ element: XCUIElement, kind: String, session: AppSession, text: String = "") throws {
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        let frame = element.frame
+        let geometry = session.handle(request("/geometry"))
+        XCTAssertEqual(geometry.status, 200)
+        let token = try XCTUnwrap(geometry.body["token"] as? String)
+        // Missing/old coordinate contracts must fail before a touch is delivered.
+        XCTAssertEqual(session.handle(request("/act", ["kind": kind, "x": frame.midX, "y": frame.midY])).status, 400)
+        let reply = session.handle(request("/act", ["kind": kind, "x": frame.midX, "y": frame.midY,
+                                                    "coordinateSpace": "screenPoints", "geometryToken": token,
+                                                    "text": text]))
+        XCTAssertEqual(reply.status, 200, "\(reply.body)")
+    }
+
+    private func request(_ path: String, _ body: [String: Any] = [:]) -> Request {
+        Request(headerText: "POST \(path) HTTP/1.1\r\nx-loupe-token: test",
+                body: try! JSONSerialization.data(withJSONObject: body))
+    }
+}
+
 /// Whichever app the host asked for, kept between requests.
 @MainActor
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-orientation-state-20261130-1"
+    static let revision = "loupe-screen-geometry-20261130-1"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -182,6 +280,7 @@ private final class AppSession {
 
     private var app: XCUIApplication?
     private var bundleID: String?
+    private var geometryTokens: [String: (signature: String, issued: Date)] = [:]
 
     func handle(_ request: Request) -> (status: Int, body: [String: Any]) {
         guard !token.isEmpty, request.header("x-loupe-token") == token else {
@@ -191,7 +290,8 @@ private final class AppSession {
             switch request.path {
                 case "/health":
                     return (200, ["ok": true, "bundleID": bundleID ?? "", "protocolVersion": 2,
-                                  "capabilities": ["orientation", "state", "passive-selection"],
+                                  "capabilities": ["orientation", "state", "passive-selection",
+                                                   "geometry", "screen-point-input"],
                                   "runnerRevision": Self.revision])
                 case "/quit":
                     return (200, ["ok": true])
@@ -202,6 +302,17 @@ private final class AppSession {
                     return (200, ["ok": true])
                 case "/state":
                     return (200, ["requested": NSNull(), "prior": NSNull(), "observed": observation()])
+                case "/geometry":
+                    let identifier = request.body["bundleID"] == nil ? bundleID : try request.string("bundleID")
+                    let target = identifier.map { XCUIApplication(bundleIdentifier: $0) }
+                    var result = geometry(app: target, bundleID: identifier)
+                    let signature = try Self.signature(result)
+                    let token = UUID().uuidString
+                    geometryTokens = geometryTokens.filter { Date().timeIntervalSince($0.value.issued) < 10 }
+                    geometryTokens[token] = (signature, Date())
+                    result["signature"] = signature
+                    result["token"] = token
+                    return (200, result)
                 case "/orientation":
                     let name = try request.string("orientation").lowercased()
                     let orientation = try Self.orientation(name)
@@ -290,6 +401,74 @@ private final class AppSession {
         ["x": frame.origin.x, "y": frame.origin.y, "width": frame.width, "height": frame.height]
     }
 
+    /// UIScreen supplies display metrics only. Never consult the runner's scene orientation.
+    private func geometry(app: XCUIApplication?, bundleID: String?) -> [String: Any] {
+        let screen = UIScreen.main
+        let pixels = XCUIScreen.main.screenshot().image.cgImage
+        let extent = CGRect(x: 0, y: 0, width: pixels?.width ?? 0, height: pixels?.height ?? 0)
+        let scale = screen.scale
+        let native = screen.nativeBounds.size
+        let verified = scale.isFinite && scale > 0 && Self.valid(extent)
+            && ((native.width == extent.width && native.height == extent.height)
+                || (native.height == extent.width && native.width == extent.height))
+        // The framebuffer determines display extent, independently of the runner's scene.
+        let display = CGRect(x: 0, y: 0, width: extent.width / scale, height: extent.height / scale)
+        let state = app?.state
+        var candidates: [[String: Any]] = []
+        if state == .runningForeground, let app {
+            for (index, window) in app.windows.allElementsBoundByIndex.enumerated() {
+                let frame = window.frame
+                let visible = frame.intersection(display)
+                let hittable = Self.valid(frame) && Self.valid(visible) && window.isHittable
+                candidates.append([
+                    "id": "window-\(index)", "identifier": window.identifier,
+                    "frame": Self.rectangle(Self.valid(frame) ? frame : .zero),
+                    "visibleBounds": hittable ? Self.rectangle(visible) as Any : NSNull(),
+                    "isHittable": hittable
+                ])
+            }
+        }
+        let visible = candidates.filter { $0["isHittable"] as? Bool == true }
+        let status: String
+        if app == nil || state == .notRunning || state == .unknown { status = "missing" }
+        else if state != .runningForeground { status = "background" }
+        else if !verified { status = "invalid-display" }
+        else if visible.count > 1 { status = "ambiguous" }
+        else if visible.isEmpty { status = "no-visible-window" }
+        else { status = "ready" }
+        let frame = state == .runningForeground ? app?.frame : nil
+        return [
+            "bundleID": bundleID as Any? ?? NSNull(), "processIdentifier": NSNull(),
+            "appState": state.map { $0.rawValue } as Any? ?? NSNull(),
+            "appFrame": frame.flatMap { Self.valid($0) ? Self.rectangle($0) : nil } as Any? ?? NSNull(),
+            "interfaceOrientation": "unknown", "deviceOrientation": Self.orientationName(readOrientation()),
+            "status": status, "windows": candidates,
+            "selectedWindowID": status == "ready" ? visible[0]["id"]! : NSNull(),
+            "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
+            "backingScale": scale,
+            "scaleVerification": ["verified": verified, "source": "UIScreen+framebuffer",
+                                  "reason": verified ? "display points × scale matches full framebuffer" :
+                                    "display metrics do not match the current framebuffer"]
+        ]
+    }
+
+    private static func signature(_ geometry: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: geometry, options: .sortedKeys), as: UTF8.self)
+    }
+
+    private func validateGeometry(_ request: Request) throws -> [String: Any] {
+        guard try request.string("coordinateSpace") == "screenPoints",
+              let issued = geometryTokens[try request.string("geometryToken")],
+              Date().timeIntervalSince(issued.issued) < 10 else {
+            throw BridgeError("missing or expired screen-point geometry; read fresh geometry and retry")
+        }
+        let live = geometry(app: app, bundleID: bundleID)
+        guard try Self.signature(live) == issued.signature, app?.state == .runningForeground else {
+            throw BridgeError("stale geometry during window transition; read fresh geometry and retry")
+        }
+        return live
+    }
+
     private func current() throws -> XCUIApplication {
         guard let app else {
             throw BridgeError("no app selected — POST /launch or /activate with a bundleID first")
@@ -368,10 +547,18 @@ private final class AppSession {
     }
 
     private func coordinate(_ app: XCUIApplication, _ request: Request) throws -> XCUICoordinate {
+        _ = try validateGeometry(request)
         let x = try request.double("x")
         let y = try request.double("y")
-        return app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-            .withOffset(CGVector(dx: x, dy: y))
+        guard x.isFinite, y.isFinite else { throw BridgeError("non-finite input coordinate") }
+        let anchor = app.coordinate(withNormalizedOffset: .zero)
+        return Self.screenCoordinate(CGPoint(x: x, y: y), anchor: anchor)
+    }
+
+    /// XCUI anchors need not be at display zero, even when the app root spans the display.
+    static func screenCoordinate(_ point: CGPoint, anchor: XCUICoordinate) -> XCUICoordinate {
+        let origin = anchor.screenPoint
+        return anchor.withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
     }
 
     private func swipe(_ app: XCUIApplication, _ request: Request) throws -> String {
@@ -379,6 +566,20 @@ private final class AppSession {
         let dx = request.body["dx"] as? Double ?? 0
         let dy = request.body["dy"] as? Double ?? 0
         let end = start.withOffset(CGVector(dx: dx, dy: dy))
+        guard dx.isFinite, dy.isFinite else { throw BridgeError("non-finite swipe delta") }
+        let live = try validateGeometry(request)
+        guard live["status"] as? String == "ready",
+              let windows = live["windows"] as? [[String: Any]],
+              let window = windows.first(where: { $0["id"] as? String == live["selectedWindowID"] as? String }),
+              let raw = window["visibleBounds"] as? [String: Double] else {
+            throw BridgeError("swipe requires a unique visible content window")
+        }
+        let bounds = CGRect(x: raw["x"]!, y: raw["y"]!, width: raw["width"]!, height: raw["height"]!)
+        let inset = min(24, min(bounds.width, bounds.height) / 4)
+        let safe = bounds.insetBy(dx: inset, dy: inset)
+        guard safe.contains(start.screenPoint), safe.contains(end.screenPoint) else {
+            throw BridgeError("swipe must stay inside the selected window's safe visible bounds")
+        }
         start.press(forDuration: 0.05, thenDragTo: end)
         return "swiped by (\(dx), \(dy))"
     }

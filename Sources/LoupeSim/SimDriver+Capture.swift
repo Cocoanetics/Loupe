@@ -5,6 +5,10 @@ import LoupeCore
 extension SimDriver {
     // MARK: - Capture
 
+    // Simulator screenshots always cover the full framebuffer. A full-image pixel
+    // (px, py) becomes screenPoints (px / scale, py / scale), with no app-window
+    // origin added. Cropping changes only the output image, never layout or input.
+
     public func capture(_ options: CaptureOptions) async throws -> Capture {
         let ready = try await ensureReady()
         var notes = ready.notes
@@ -30,7 +34,23 @@ extension SimDriver {
             png = try await rawScreenshot(ready.device)
         }
 
+        return try capturedScreenshot(png, options: options, ready: ready, notes: notes)
+    }
+
+    /// Shared finalization keeps full-display capture/crop semantics testable without simctl.
+    func capturedScreenshot(_ original: Data, options: CaptureOptions, ready: Ready, notes initialNotes: [String])
+        throws -> Capture {
+        var png = original
+        var notes = initialNotes
         let image = try ImageOps.decode(png)
+        var verified = ready.scaleVerification.verified
+        if let profile = ready.profilePixels {
+            verified = (profile.width == Double(image.width) && profile.height == Double(image.height))
+                || (profile.height == Double(image.width) && profile.width == Double(image.height))
+        }
+        if !verified {
+            notes.append("backing scale is unverified for this framebuffer; use sim geometry for fresh display metrics")
+        }
         var pointSize = CGSize(
             width: Double(image.width) / ready.scale,
             height: Double(image.height) / ready.scale)

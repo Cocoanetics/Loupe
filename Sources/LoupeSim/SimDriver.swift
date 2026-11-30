@@ -46,6 +46,8 @@ public final class SimDriver: UIDriver {
     struct Ready: Sendable {
         var device: SimulatorDevice
         var scale: Double
+        var scaleVerification: SimulatorGeometry.ScaleVerification
+        var profilePixels: CGSize?
         /// Notes that apply to *every* capture from this driver: "I booted this",
         /// "the scale is a guess", "the clock is live".
         var notes: [String]
@@ -116,7 +118,8 @@ public final class SimDriver: UIDriver {
                     + " — call setStatusBar() before a before/after pair to avoid a false diff")
         }
 
-        let value = Ready(device: device, scale: scale, notes: notes)
+        let value = Ready(device: device, scale: scale.value, scaleVerification: scale.verification,
+                          profilePixels: scale.profilePixels, notes: notes)
         // Last writer wins. Two concurrent ensureReady() calls can only duplicate
         // work (boot is idempotent), never disagree about the answer.
         ready.value = value
@@ -259,6 +262,12 @@ public final class SimDriver: UIDriver {
 
     // MARK: - Scale
 
+    private struct ScaleMeasurement {
+        var value: Double
+        var verification: SimulatorGeometry.ScaleVerification
+        var profilePixels: CGSize?
+    }
+
     /// Works out how many pixels there are per point on this device's screen.
     ///
     /// Measured, not guessed, whenever possible: the device type's profile bundle
@@ -273,7 +282,7 @@ public final class SimDriver: UIDriver {
     /// convention — 3.0 for iPhone, 2.0 for iPad — and the capture says so in its
     /// notes.
     private func resolveScale(for device: SimulatorDevice, notes: inout [String]) async throws
-        -> Double {
+        -> ScaleMeasurement {
         let image = try ImageOps.decode(try await rawScreenshot(device))
         let pixelWidth = image.width
         let pixelHeight = image.height
@@ -296,13 +305,19 @@ public final class SimDriver: UIDriver {
                         + "\(metrics.pixelWidth)×\(metrics.pixelHeight) px — scale \(metrics.scale) is "
                         + "taken from the profile and may be wrong for this display")
             }
-            return metrics.scale
+            return ScaleMeasurement(
+                value: metrics.scale,
+                verification: .init(verified: matches, source: "device-profile+framebuffer",
+                                    reason: matches ? "profile matches framebuffer" : "profile/framebuffer mismatch"),
+                profilePixels: CGSize(width: metrics.pixelWidth, height: metrics.pixelHeight))
         }
 
         let assumed = (type?.productFamily ?? "").localizedCaseInsensitiveContains("ipad") ? 2.0 : 3.0
         notes.append(
             "could not read a display profile for \(device.name); assumed scale \(assumed) from the "
                 + "device family, so point sizes may be off (pixels are exact: \(pixelWidth)×\(pixelHeight))")
-        return assumed
+        return ScaleMeasurement(value: assumed,
+                                verification: .init(verified: false, source: "device-family",
+                                                    reason: "display profile unavailable"))
     }
 }

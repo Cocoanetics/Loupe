@@ -9,7 +9,9 @@ public enum RegionUnits: String, Codable, CaseIterable, Sendable {
     ///
     /// - **Mac window:** global screen points (the accessibility API's space),
     ///   *not* window-relative. Each capture notes the window's screen frame.
-    /// - **Simulator:** device screen points.
+    /// - **Simulator:** device screen points, even for a partial-screen app.
+    ///   The uncropped image is the full display. A crop changes neither app
+    ///   layout nor the origin of subsequent input or accessibility frames.
     /// - **Web:** CSS pixels of the viewport, or of the page for `fullPage`.
     case points
     /// Pixels of the image the same capture would return uncropped, origin at

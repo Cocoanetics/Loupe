@@ -6,7 +6,31 @@ struct Sim: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "sim",
         abstract: "Simulator-only helpers that make screenshots deterministic.",
-        subcommands: [StatusBar.self, Appearance.self, Install.self, Privacy.self, Orientation.self])
+        subcommands: [StatusBar.self, Appearance.self, Install.self, Privacy.self, Orientation.self, Geometry.self])
+
+    struct Geometry: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "geometry", abstract: "Read fresh app/window geometry without activating the app.")
+
+        @Option(help: "Simulator name, UDID or booted.") var device: String
+        @Option(help: "Observe this app without changing the selected app.") var bundleId: String?
+        @Flag(help: "Emit typed geometry, candidates and scale confidence.") var json = false
+
+        func run() async throws {
+            let result = try await SimDriver(deviceLocator: device).geometry(bundleID: bundleId)
+            if json {
+                print(try Out.json(result))
+            } else {
+                print("App: \(result.bundleID ?? "none") (state: \(result.appState.map(String.init) ?? "unknown"))")
+                print("Window geometry: \(result.status); orientation: \(result.deviceOrientation)")
+                print("Scale: \(result.backingScale), verified: \(result.scaleVerification.verified)")
+                print("Capture pixels: \(result.capturePixels.width)×\(result.capturePixels.height)")
+                for window in result.windows {
+                    print("\(window.id) '\(window.identifier)': \(window.frame)")
+                }
+            }
+        }
+    }
 
     struct Orientation: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
