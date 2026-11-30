@@ -72,6 +72,39 @@ extension SimGeometryTests {
         }
 
         @Test(arguments: ["swipeUp", "swipeDown", "swipeLeft", "swipeRight"])
+        func edgeClampedSwipesRefuseDelivery(_ spelling: String) async throws {
+            let fixture = GeometryFixture()
+            let bridge = fixture.bridge()
+            defer { bridge.session.invalidateAndCancel() }
+            let driver = SwipeDriver(bridge: bridge)
+            var runner = ScriptRunner(defaultTarget: Target(surface: .sim, locator: "fixture"))
+            runner.driverFactory = { _, _ in driver }
+            // Centres beyond, on, or just inside each safe edge must not produce a tap.
+            for clearance in [-4.0, 0, 0.5, 5] {
+                switch spelling {
+                    case "swipeUp":
+                        fixture.nodeFrame.value = Frame(x: 600, y: 84 + clearance, width: 40, height: 40)
+                    case "swipeDown":
+                        fixture.nodeFrame.value = Frame(x: 600, y: 636 - clearance, width: 40, height: 40)
+                    case "swipeLeft":
+                        fixture.nodeFrame.value = Frame(x: 424 + clearance, y: 360, width: 40, height: 40)
+                    default:
+                        fixture.nodeFrame.value = Frame(x: 776 - clearance, y: 360, width: 40, height: 40)
+                }
+                let outcome = await runner.run(source: """
+                    import XCUIAutomation
+                    XCUIApplication().buttons.firstMatch.\(spelling)()
+                    """)
+                #expect(!outcome.isSuccess)
+                if case .failed(let message) = outcome.result {
+                    #expect(message.contains("scroll gesture is too short"))
+                }
+                #expect(fixture.actions.value.isEmpty)
+                #expect(!fixture.paths.value.contains("/act"))
+            }
+        }
+
+        @Test(arguments: ["swipeUp", "swipeDown", "swipeLeft", "swipeRight"])
         func scriptDirectionsAndClampingArePreserved(_ spelling: String) async throws {
             let fixture = GeometryFixture()
             fixture.expireTokensOnDescribe.value = true

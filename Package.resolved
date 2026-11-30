@@ -1,5 +1,5 @@
 {
-  "originHash" : "7d9680f7ebc7e20c7887c1160a189ba2b0355890aaabb1e4a7593ef46cf247e6",
+  "originHash" : "855bf4a8b862d46561ec83ddb411d5509549076a1f97a7512b18821ea60a30f0",
   "pins" : [
     {
       "identity" : "jsonfoundation",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Cocoanetics/ShellKit",
       "state" : {
-        "branch" : "main",
-        "revision" : "ce2147463e7f08732112bb8929cd79944942f9d9"
+        "revision" : "f4f904b6998fb7034ab24d373973121a40965c3a",
+        "version" : "0.1.2"
       }
     },
     {

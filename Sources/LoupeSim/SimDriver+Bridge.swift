@@ -274,6 +274,11 @@ extension SimDriver {
         let start = origin ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let endX = min(origin == nil ? bounds.maxX - 1 : bounds.maxX.nextDown, max(bounds.minX, start.x - dx))
         let endY = min(origin == nil ? bounds.maxY - 1 : bounds.maxY.nextDown, max(bounds.minY, start.y - dy))
+        // Clamping at a safe edge can turn a drag into a tap on the target.
+        guard hypot(endX - start.x, endY - start.y) >= 10 else {
+            throw LoupeError.failed(
+                "scroll gesture is too short after clamping to safe visible bounds (minimum 10 points)")
+        }
         let message = try await deliver(geometry, via: bridge, kind: "swipe", extra: [
             "x": start.x, "y": start.y, "dx": endX - start.x, "dy": endY - start.y
         ])
