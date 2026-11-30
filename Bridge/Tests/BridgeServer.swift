@@ -241,9 +241,10 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
         try addTask(app, session: session)
     }
 
-    /// Reuse an already arranged partial-screen TaskDemo beside Settings. This
-    /// case never launches or activates either app: setup/teardown is the native
-    /// window-audit fixture's responsibility, not a screenshot crop or resize API.
+    /// Legacy passive consumer of an externally arranged TaskDemo beside Settings.
+    /// This never launches or activates either app. HeadlessIPadAuditTests now
+    /// establishes and tests its own arrangement in one finite session; do not
+    /// expect its restored full-screen teardown to hand a narrow layout to this case.
     @MainActor
     func testPartialWindowProtectsNeighbor() throws {
         let app = XCUIApplication(bundleIdentifier: targetID)

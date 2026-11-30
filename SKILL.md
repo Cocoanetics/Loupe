@@ -216,6 +216,18 @@ runner the first time it drives a device (~40 s, then cached). Later runs start 
 a few seconds. A black window appearing briefly on the device is that runner; it
 has no UI of its own and backgrounds as soon as it drives your app.
 
+**iPad responsive audits need real window bounds.** `loupe sim orientation`
+changes device orientation; `loupe sim geometry` observes actual app/window
+screen-point frames. Neither sets an arbitrary window size. A screenshot crop
+does not change layout. Follow [Docs/simulator-audits.md](Docs/simulator-audits.md)
+for the finite native Windowed Apps flow and its exact observed support matrix.
+The SwiftScript XCUI facade does not implement native `XCUIDevice` or
+`XCUICoordinate` window setup. Use a dedicated simulator with no live bridge and
+one compiled test session for setup, inputs, full-display captures and verified
+restoration. Resume Loupe only after that session ends. Missing controls, refused
+sizing or unverified runtimes are not passing narrow audits; legacy Split View
+and Stage Manager require separate verification.
+
 ## Writing a value is not the same as the app accepting it
 
 `setValue` writes through the accessibility API, and for most apps that is the
