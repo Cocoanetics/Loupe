@@ -64,7 +64,8 @@ extension ElementBox {
 
     func swipe(dx: Double, dy: Double) async throws -> ActionResult {
         let node = try await resolve()
-        return try await run(.scroll(dx: dx, dy: dy, node: app.target.surface == .sim ? node.id : nil))
+        let surface = try LiveSession.underlyingTarget(of: app.target).surface
+        return try await run(.scroll(dx: dx, dy: dy, node: surface == .sim ? node.id : nil))
     }
 
     /// A real cursor click at the element's centre, for the rare control that

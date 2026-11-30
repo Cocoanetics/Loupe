@@ -10,7 +10,8 @@ import Testing
 // Keep the shared bridge fixture under the geometry suite's serialization.
 extension SimGeometryTests {
     @Suite struct SimElementSwipeTests {
-        @Test func elementSwipeStartsAtElementCenter() async throws {
+        @Test(arguments: [false, true])
+        func elementSwipeStartsAtElementCenter(_ live: Bool) async throws {
             let fixture = GeometryFixture()
             fixture.frame.value = Frame(x: 0, y: 0, width: 1024, height: 900)
             fixture.roots.value = [UINode(id: "sidebar", role: "collection", label: "Projects",
@@ -19,7 +20,9 @@ extension SimGeometryTests {
             defer { bridge.session.invalidateAndCancel() }
             let driver = SwipeDriver(bridge: bridge)
             let session = XCUISession(options: .default, driverFactory: { _, _ in driver })
-            let app = AppBox(target: Target(surface: .sim, locator: "fixture"), session: session)
+            let target = try target(for: .sim, live: live)
+            defer { if live { LiveSession.remove(target.locator) } }
+            let app = AppBox(target: target, session: session)
             let result = try await ElementBox(query: QueryBox(app: app)).swipe(dx: 0, dy: 300)
             let action = try #require(fixture.actions.value.last)
             #expect(action["kind"] as? String == "swipe")
@@ -97,14 +100,16 @@ extension SimGeometryTests {
             #expect(fixture.paths.value.suffix(4) == ["/describe", "/geometry", "/geometry", "/act"])
         }
 
-        @Test(arguments: [Surface.mac, .web])
-        func otherSurfacesKeepUntargetedScroll(_ surface: Surface) async throws {
+        @Test(arguments: [Surface.mac, .web], [false, true])
+        func otherSurfacesKeepUntargetedScroll(_ surface: Surface, _ live: Bool) async throws {
             let fixture = GeometryFixture()
             let bridge = fixture.bridge()
             defer { bridge.session.invalidateAndCancel() }
             let driver = SwipeDriver(bridge: bridge, deliver: false)
             let session = XCUISession(options: .default, driverFactory: { _, _ in driver })
-            let app = AppBox(target: Target(surface: surface, locator: "fixture"), session: session)
+            let target = try target(for: surface, live: live)
+            defer { if live { LiveSession.remove(target.locator) } }
+            let app = AppBox(target: target, session: session)
             _ = try await ElementBox(query: QueryBox(app: app)).swipe(dx: 300, dy: 0)
             guard case .scroll(let dx, let dy, let node) = try #require(driver.actions.value.last) else {
                 Issue.record("swipe did not scroll")
@@ -119,6 +124,15 @@ extension SimGeometryTests {
             let decoded = try JSONDecoder().decode(LiveSession.ActionWire.self, from: JSONEncoder().encode(wire))
             #expect(decoded.action?.step == action.step)
             #expect(try UIAction.parse(step: action.step).step == action.step)
+        }
+
+        private func target(for surface: Surface, live: Bool) throws -> Target {
+            let target = Target(surface: surface, locator: "fixture")
+            guard live else { return target }
+            let name = "swipe-\(UUID().uuidString)"
+            try LiveSession.save(.init(name: name, target: target.description, port: 1,
+                                       token: "unused", pid: ProcessInfo.processInfo.processIdentifier))
+            return Target(surface: .live, locator: name)
         }
     }
 }
