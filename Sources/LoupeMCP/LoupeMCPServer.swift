@@ -213,16 +213,17 @@ public actor LoupeMCPServer {
     /// load per call, so splitting the click and the screenshot across two calls
     /// would throw away the state the click produced.
     ///
-    /// One call is one step, though. If you are about to call this several times
+    /// Supply `steps` to preserve an explicit order. If you are about to call this several times
     /// in a row — the same button repeatedly, or press-then-check-then-press —
     /// use `loupe_script` instead: it runs the whole sequence in one call and
     /// returns the values you asked for rather than a screenshot per step.
     ///
     /// Mac apps are driven through the accessibility API — the user's cursor never
-    /// moves and the app is never brought forward. Simulators accept only `launch`
-    /// and `open`; tapping needs an XCUITest runner Loupe does not have yet, and
-    /// you will get a clear error rather than a silent no-op.
+    /// moves and the app is never brought forward. Simulator input goes through
+    /// the XCUITest bridge.
     /// - Parameter target: What to act on.
+    /// - Parameter steps: Ordered `kind:argument` steps, overriding individual action parameters when nonempty.
+    ///   Target a simulator element with `scroll:0,300@sidebar`.
     /// - Parameter press: Element id, identifier or label to activate.
     /// - Parameter setValue: `<element>=<text>`, sets a value directly (full Unicode, no keystrokes). For a
     ///   secret, pass `<element>={{ENV_VAR_NAME}}` — the value is read from the environment on this machine, so
@@ -249,6 +250,7 @@ public actor LoupeMCPServer {
     @MCPTool
     public func loupe_act(
         target: String,
+        steps: [String]? = nil,
         press: String? = nil,
         setValue: String? = nil,
         click: String? = nil,
@@ -264,11 +266,11 @@ public actor LoupeMCPServer {
         let pending = try ActionRequest(
             press: press, setValue: setValue, click: click, cursorClick: cursorClick,
             type: type, key: key, scroll: scroll,
-            open: open, launch: launch).actions()
+            open: open, launch: launch, steps: steps).actions()
         guard !pending.isEmpty else {
             throw LoupeError.failed(
                 "no action given — supply at least one of "
-                    + "press/setValue/click/cursorClick/type/key/scroll/open/launch")
+                    + "steps/press/setValue/click/cursorClick/type/key/scroll/open/launch")
         }
         let (_, shot) = try await Loupe.act(
             try Target.parse(target),
