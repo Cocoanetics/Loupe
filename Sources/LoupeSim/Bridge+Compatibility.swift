@@ -41,19 +41,10 @@ extension Bridge {
         if let descriptor, !candidates.contains(where: { $0.port == descriptor.port && $0.token == descriptor.token }) {
             candidates.append(Bridge(udid: udid, port: descriptor.port, token: descriptor.token))
         }
-        // Another process may have replaced the cached runner and persisted a new
-        // endpoint. Try each distinct port/token pair before disrupting that session.
-        for candidate in candidates {
-            guard let health = try? await operations.health(candidate), health.compatible else { continue }
-            if let app = descriptor?.app, health.bundleID != app {
-                try await operations.select(candidate, app)
-            }
-            if var descriptor, descriptor.runnerRevision != runnerRevision {
-                descriptor.runnerRevision = runnerRevision
-                try save(descriptor, registry: registry)
-            }
-            return candidate
-        }
+        if let bridge = try await reusableBridge(
+            candidates, descriptor: descriptor, registry: registry, operations: operations
+        ) { return bridge }
+        try Task.checkCancellation()
         do {
             let bridge = try await operations.replace(udid)
             let health = try await operations.health(bridge)
@@ -76,6 +67,47 @@ extension Bridge {
                     + "Rebuild Loupe and Bridge/LoupeBridge.xcodeproj from the same checkout, then retry. "
                     + "The remembered app selection is retained; do not erase ~/.loupe.")
         }
+    }
+
+    private static func reusableBridge(
+        _ candidates: [Bridge], descriptor: Descriptor?, registry: URL, operations: LifecycleOperations
+    ) async throws -> Bridge? {
+        var timedOut = false
+        // Another process may have replaced the cached runner and persisted a new
+        // endpoint. Try each distinct port/token pair before disrupting that session.
+        for candidate in candidates {
+            try Task.checkCancellation()
+            let health: Health
+            do {
+                health = try await operations.health(candidate)
+            } catch let error as URLError where error.code == .timedOut {
+                // The native server is serial: health can be queued behind a long
+                // launch or action. Silence does not establish incompatibility.
+                timedOut = true
+                continue
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw error
+            } catch {
+                continue
+            }
+            guard health.compatible else { continue }
+            if let app = descriptor?.app, health.bundleID != app {
+                try await operations.select(candidate, app)
+            }
+            if var descriptor, descriptor.runnerRevision != runnerRevision {
+                descriptor.runnerRevision = runnerRevision
+                try save(descriptor, registry: registry)
+            }
+            return candidate
+        }
+        if timedOut {
+            throw LoupeError.timeout(
+                "simulator bridge health timed out; the runner may be busy. "
+                    + "The existing runner was retained. Retry after the current operation finishes.")
+        }
+        return nil
     }
 
     /// Inspect the compiled test executable, not a host-written version stamp or the runner shell.

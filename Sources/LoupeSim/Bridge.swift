@@ -97,8 +97,8 @@ public struct Bridge: Sendable {
         }
     }
 
-    func health() async throws -> Health {
-        let reply = try await send("/health", timeout: 5)
+    func health(timeout: TimeInterval = 5) async throws -> Health {
+        let reply = try await send("/health", timeout: timeout)
         return try JSONDecoder().decode(Health.self, from: JSONSerialization.data(withJSONObject: reply))
     }
 

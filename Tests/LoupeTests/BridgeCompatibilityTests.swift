@@ -122,7 +122,7 @@ struct BridgeCompatibilityTests {
         #expect(try Data(contentsOf: registry.appendingPathComponent("phone.json")) == before)
     }
 
-    @Test(arguments: ["unreachable", "incompatible", "same-port-new-token"])
+    @Test(arguments: ["unreachable", "incompatible", "same-port-new-token", "timed-out"])
     func persistedBridgeSurvivesStaleMemoryCache(_ scenario: String) async throws {
         let registry = try Self.registry()
         defer { try? FileManager.default.removeItem(at: registry) }
@@ -143,6 +143,7 @@ struct BridgeCompatibilityTests {
             requests.value += [stale ? "cached" : "persisted"]
             if stale {
                 if scenario == "unreachable" { throw URLError(.cannotConnectToHost) }
+                if scenario == "timed-out" { throw URLError(.timedOut) }
                 return (200, Data(#"{"bundleID":""}"#.utf8))
             }
             return (200, fresh)
