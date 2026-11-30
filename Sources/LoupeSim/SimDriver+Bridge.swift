@@ -6,13 +6,7 @@ extension SimDriver {
     /// The bridge for this driver's device, started on first use.
     func bridge() async throws -> Bridge {
         let device = try await ensureReady().device
-        if let existing = liveBridge.value { return existing }
-        let bridge = try await Bridge.live(for: device.udid)
-        // Attach to the app this device is being driven against, if one has been
-        // recorded by a previous `launch`.
-        if let recorded = (try? Bridge.load(device.udid))?.app {
-            _ = try? await bridge.attach(bundleID: recorded, restart: false)
-        }
+        let bridge = try await Bridge.live(for: device.udid, cached: liveBridge.value)
         liveBridge.value = bridge
         return bridge
     }
@@ -20,7 +14,7 @@ extension SimDriver {
     /// The tree of whatever the bridge is pointed at.
     func describeViaBridge(_ options: DescribeOptions) async throws -> [UINode] {
         let bridge = try await bridge()
-        if try await bridge.health().isEmpty {
+        if try await bridge.health().bundleID.isEmpty {
             throw LoupeError.failed(
                 "no app is selected on the simulator — run `loupe act sim:… --step launch:<bundle id>` "
                     + "first, or open the app on the device")

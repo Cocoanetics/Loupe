@@ -6,7 +6,48 @@ struct Sim: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "sim",
         abstract: "Simulator-only helpers that make screenshots deterministic.",
-        subcommands: [StatusBar.self, Appearance.self, Install.self, Privacy.self])
+        subcommands: [StatusBar.self, Appearance.self, Install.self, Privacy.self, Orientation.self])
+
+    struct Orientation: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "orientation",
+            abstract: "Read or set device orientation; app interface rotation is not implied.")
+
+        @Argument(help: "portrait, portrait-upside-down, landscape-left or landscape-right.")
+        var orientation: String?
+        @Option(help: "Simulator name, UDID or booted.") var device: String
+        @Option(help: "Readback/settling timeout in seconds (0 < timeout <= 300).") var timeout: Double = 10
+        @Flag(help: "Emit structured device and app observations.") var json = false
+
+        func validate() throws {
+            if let orientation { _ = try SimulatorOrientation(orientation) }
+            try SimDriver.validateOrientationTimeout(timeout)
+        }
+
+        func run() async throws {
+            let driver = SimDriver(deviceLocator: device)
+            do {
+                let result: SimulatorOrientationResult
+                if let orientation {
+                    result = try await driver.setOrientation(orientation, timeout: timeout)
+                } else {
+                    result = try await driver.orientation(timeout: timeout)
+                }
+                if json {
+                    print(try Out.json(result))
+                } else {
+                    print("Device orientation: \(result.observed.deviceOrientation)")
+                    print("App interface orientation: \(result.observed.app?.interfaceOrientation ?? "unknown")")
+                }
+            } catch let error as SimulatorOrientationError {
+                if json {
+                    print(try Out.json(error))
+                    throw ExitCode.failure
+                }
+                throw error
+            }
+        }
+    }
 
     struct StatusBar: AsyncParsableCommand {
         static let configuration = CommandConfiguration(

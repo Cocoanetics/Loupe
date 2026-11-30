@@ -9,54 +9,38 @@ extension Bridge {
     /// runner (~8 s, ever, cached in `~/.loupe/bridge`), installing it on a
     /// device (~0.5 s, once per device), and starting a session (~3 s warm).
     /// A second `loupe` invocation against the same device pays none of them.
-    static func live(for udid: String) async throws -> Bridge {
-        if let existing = try? load(udid) {
-            let bridge = Bridge(udid: udid, port: existing.port, token: existing.token)
-            if (try? await bridge.health()) != nil {
-                if let app = existing.app { _ = try? await bridge.attach(bundleID: app, restart: false) }
-                return bridge
-            }
-            // Recorded but not answering: the runner died or the device rebooted.
-            // The descriptor is left in place deliberately — it carries which
-            // app was being driven and which start path this device needs, and
-            // discarding that means relearning the slow way every restart.
-        }
-        let app = try await runnerApp(for: udid)
-        try await install(app, on: udid)
-        let bridge = try await start(on: udid)
-        // Point it at the app being driven if there is one; otherwise leave the
-        // device on its home screen rather than on the runner's blank window.
-        if let recorded = (try? load(udid))?.app {
-            _ = try? await bridge.attach(bundleID: recorded, restart: false)
-        } else {
-            _ = try? await bridge.perform(kind: "button", extra: ["button": "home"])
-        }
-        return bridge
+    static func live(for udid: String, cached: Bridge? = nil) async throws -> Bridge {
+        try await compatibleLive(for: udid, cached: cached)
     }
 
     // MARK: - Building
 
     /// The prebuilt runner, built on first use and then cached.
     ///
-    /// Builds into a scratch directory under the system temporary directory
-    /// rather than the machine's DerivedData: the product's location is then
-    /// known exactly, instead of being recovered from `-showBuildSettings`,
-    /// which cannot resolve a destination for a scheme that has no app target.
-    /// Only the finished `.app` is kept, in `~/.loupe/bridge`.
-    static var productsRoot: URL { root.appendingPathComponent("Products", isDirectory: true) }
+    /// Products and build scratch are revision-scoped. An explicit DerivedData
+    /// override lets callers keep build output in their managed build directory.
+    static var productsRoot: URL {
+        root.appendingPathComponent("Products/\(runnerRevision)", isDirectory: true)
+    }
+
+    static var buildScratch: URL {
+        if let path = ProcessInfo.processInfo.environment["LOUPE_BRIDGE_DERIVED_DATA"] {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return root.appendingPathComponent("Build/\(runnerRevision)", isDirectory: true)
+    }
 
     static func runnerApp(for udid: String) async throws -> URL {
         let cached = productsRoot
             .appendingPathComponent("Debug-iphonesimulator/LoupeBridgeUITests-Runner.app")
-        if FileManager.default.fileExists(atPath: cached.path) { return cached }
+        if let cached = cachedRunner(in: productsRoot) { return cached }
 
         guard let project = projectURL() else {
             throw LoupeError.failed(
                 "cannot find the bridge Xcode project — expected Bridge/LoupeBridge.xcodeproj "
                     + "beside the Loupe package")
         }
-        let scratch = FileManager.default.temporaryDirectory
-            .appendingPathComponent("loupe-bridge-build", isDirectory: true)
+        let scratch = buildScratch
         let build = try await runTool(
             "xcodebuild",
             [
@@ -70,7 +54,7 @@ extension Bridge {
         let product = scratch
             .appendingPathComponent("Build/Products/Debug-iphonesimulator")
             .appendingPathComponent("LoupeBridgeUITests-Runner.app")
-        guard FileManager.default.fileExists(atPath: product.path) else {
+        guard build.status == 0, productIsCompatible(product) else {
             throw LoupeError.failed(
                 "could not build the simulator bridge (exit \(build.status)):\n"
                     + (build.err.isEmpty ? build.out : build.err))
@@ -80,11 +64,11 @@ extension Bridge {
         // addresses everything through __TESTROOT__, so it stays valid here.
         // Caching only the .app left the plan in the system temp directory,
         // where it is eventually swept and the next run silently rebuilt.
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: productsRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: productsRoot)
         try FileManager.default.copyItem(
             at: scratch.appendingPathComponent("Build/Products"), to: productsRoot)
-        try? FileManager.default.removeItem(at: scratch)
         return cached
     }
 
@@ -145,14 +129,14 @@ extension Bridge {
 
     // MARK: - Installing and starting
 
-    private static func install(_ app: URL, on udid: String) async throws {
+    static func install(_ app: URL, on udid: String) async throws {
         let result = try await Simctl.run(["install", udid, app.path], timeout: 120)
         guard result.status == 0 else {
             throw LoupeError.failed("could not install the bridge runner:\n\(result.diagnostics)")
         }
     }
 
-    private static func start(on udid: String) async throws -> Bridge {
+    static func start(on udid: String) async throws -> Bridge {
         // Survives the restart, so a reconnect does not lose which app is being
         // driven.
         let previousApp = (try? load(udid))?.app
@@ -173,16 +157,18 @@ extension Bridge {
         // xcodebuild, testmanagerd owns the session and keeps it alive.
         try await startViaXcodebuild(on: udid, port: port, token: token)
         if try await bridge.answers(within: 120) {
-            try save(
-                Descriptor(
-                    udid: udid, port: port, token: token, startedAt: Date(),
-                    app: previousApp))
+            var descriptor = (try? load(udid)) ?? Descriptor(
+                udid: udid, port: port, token: token, startedAt: Date(), app: previousApp)
+            descriptor.port = port
+            descriptor.token = token
+            descriptor.startedAt = Date()
+            descriptor.runnerRevision = runnerRevision
+            try save(descriptor)
             return bridge
         }
         throw LoupeError.timeout(
             "the simulator bridge did not answer on port \(port) within 120s. Check that "
-                + "`xcodebuild` can reach this device, and remove ~/.loupe/bridge to force a "
-                + "rebuild of the runner.")
+                + "`xcodebuild` can reach this device. Rebuild Loupe and the bridge from the same checkout.")
     }
 
     /// Start the runner the supported way, in the background: this process never
@@ -193,7 +179,7 @@ extension Bridge {
         guard let testRun = xctestrunURL() else {
             throw LoupeError.failed(
                 "the bridge runner could not be started, and no .xctestrun was found to retry "
-                    + "with. Remove ~/.loupe/bridge to force a rebuild.")
+                    + "with. Rebuild Loupe and the bridge from the same checkout.")
         }
         // xcodebuild does not forward this process's environment to the test, so
         // the port and token have to be written into the .xctestrun itself.
@@ -210,6 +196,7 @@ extension Bridge {
             "nohup", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
             "-xctestrun", quoted(patched.path),
             "-destination", quoted("platform=iOS Simulator,id=\(udid)"),
+            "-derivedDataPath", quoted(buildScratch.path),
             "-only-testing:LoupeBridgeUITests/BridgeServer/testServe",
             ">/dev/null", "2>&1", "&"
         ].joined(separator: " ")
@@ -312,22 +299,23 @@ extension Bridge {
 
     // MARK: - Registry
 
-    private static func descriptorURL(_ udid: String) -> URL {
-        root.appendingPathComponent("\(udid).json")
+    private static func descriptorURL(_ udid: String, registry: URL) -> URL {
+        registry.appendingPathComponent("\(udid).json")
     }
 
-    static func load(_ udid: String) throws -> Descriptor {
-        let data = try Data(contentsOf: descriptorURL(udid))
+    static func load(_ udid: String, registry: URL = root) throws -> Descriptor {
+        let data = try Data(contentsOf: descriptorURL(udid, registry: registry))
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(Descriptor.self, from: data)
     }
 
-    static func save(_ descriptor: Descriptor) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    static func save(_ descriptor: Descriptor, registry: URL = root) throws {
+        try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(descriptor).write(to: descriptorURL(descriptor.udid), options: .atomic)
+        try encoder.encode(descriptor).write(
+            to: descriptorURL(descriptor.udid, registry: registry), options: .atomic)
     }
 
     /// Remember which app this device is being driven against.
@@ -338,6 +326,6 @@ extension Bridge {
     }
 
     static func remove(_ udid: String) {
-        try? FileManager.default.removeItem(at: descriptorURL(udid))
+        try? FileManager.default.removeItem(at: descriptorURL(udid, registry: root))
     }
 }
