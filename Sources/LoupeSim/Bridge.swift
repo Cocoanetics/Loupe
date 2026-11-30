@@ -12,10 +12,12 @@ import LoupeCore
 ///
 /// Two properties make this cheap enough to be the default rather than a
 /// last resort: a UI-test bundle needs no test host, so a single prebuilt
-/// runner drives every installed app on every booted device; and it needs no
-/// `xcodebuild` at run time, so a session starts in seconds. It also keeps
+/// runner can drive any installed app on its device; the normal session starts
+/// directly, with an `xcodebuild` fallback on iPad. It also keeps
 /// working when the Mac's screen is locked, which neither accessibility route
 /// does.
+/// Finite native window audits own a separate, exclusive session on a dedicated
+/// device. Never run testServe alongside them; see Docs/simulator-audits.md.
 public struct Bridge: Sendable {
 
     /// Where the built runner and the per-device registry live.

@@ -258,6 +258,12 @@ app on every booted device. First use costs a build (~40 s, then cached in
 `~/.loupe/bridge`); a session starts in about three seconds. See
 [Docs/xcui-scripts.md](Docs/xcui-scripts.md).
 
+For finite native iPad orientation and Windowed Apps audits, including actual
+narrow-window bounds, neighboring-app input checks, full-display evidence and
+restoration, see [Docs/simulator-audits.md](Docs/simulator-audits.md). Window
+setup uses compiled XCTest; the SwiftScript XCUI facade does not implement
+`XCUIDevice` or `XCUICoordinate` window gestures.
+
 ### Apps with poor accessibility
 
 Poor accessibility almost never means *missing* elements. A button is an AX

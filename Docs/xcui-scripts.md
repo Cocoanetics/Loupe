@@ -78,6 +78,13 @@ of real UI-test code drives `XCUIApplication` from Swift Testing rather than
 
 ## What is covered
 
+Native `XCUIDevice` orientation and `XCUICoordinate` window setup are not
+implemented by the SwiftScript facade. Use the complete compiled XCTest flow in
+[simulator-audits.md](simulator-audits.md) for an iPad narrow-window audit. Run
+setup, inputs, captures and restoration in that one finite session on a dedicated
+simulator with no live Loupe bridge; Loupe commands can resume after it ends.
+An app activation or XCTest teardown is not a verified window-state handoff.
+
 Ranked by how often each appears in ~4,500 lines of existing UI-test code, since
 that is a better guide to what matters than the header order.
 

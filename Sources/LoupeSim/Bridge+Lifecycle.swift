@@ -9,6 +9,8 @@ extension Bridge {
     /// runner (~8 s, ever, cached in `~/.loupe/bridge`), installing it on a
     /// device (~0.5 s, once per device), and starting a session (~3 s warm).
     /// A second `loupe` invocation against the same device pays none of them.
+    /// Do not call during a finite native audit: that test must own the device's
+    /// sole XCTest session through window setup, inputs, captures and restoration.
     static func live(for udid: String, cached: Bridge? = nil) async throws -> Bridge {
         try await compatibleLive(for: udid, cached: cached)
     }

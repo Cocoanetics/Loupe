@@ -101,6 +101,9 @@ extension SimDriver {
     /// element up in the tree it was just given and sends the centre of its
     /// frame. `XCUICoordinate` then delivers a real touch, which is also why
     /// gestures and scrolling work rather than being approximated.
+    /// This driver delivers app input in screen points; native system-window
+    /// setup is a separate finite XCTest flow (Docs/simulator-audits.md), not an
+    /// arbitrary size setter exposed by the SwiftScript XCUI facade.
     func performViaBridge(_ action: UIAction) async throws -> ActionResult? {
         try await performViaBridge(action, via: bridge())
     }

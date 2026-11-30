@@ -8,6 +8,8 @@ extension SimDriver {
     // Simulator screenshots always cover the full framebuffer. A full-image pixel
     // (px, py) becomes screenPoints (px / scale, py / scale), with no app-window
     // origin added. Cropping changes only the output image, never layout or input.
+    // Responsive window audits must resize through public native system controls
+    // and record live bounds around full-display captures; see Docs/simulator-audits.md.
 
     public func capture(_ options: CaptureOptions) async throws -> Capture {
         let ready = try await ensureReady()
