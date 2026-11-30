@@ -332,6 +332,22 @@ final class HeadlessIPadAuditTests: XCTestCase {
     @MainActor
     func testResponsiveAudit() throws {
         executionTimeAllowance = 600
+        try responsiveAudit()
+    }
+
+    /// Establish a known Windowed Apps baseline within this session. LIFO teardown
+    /// verifies its restoration first, then restores the simulator's original mode.
+    @MainActor
+    func testResponsiveAuditFromWindowedMode() throws {
+        executionTimeAllowance = 900
+        let baseline = NativeIPadAudit(test: self)
+        addTeardownBlock { @MainActor in try baseline.restore("baseline-restored") }
+        try baseline.prepareWindowedBaseline()
+        try responsiveAudit()
+    }
+
+    @MainActor
+    private func responsiveAudit() throws {
         let audit = NativeIPadAudit(test: self)
         addTeardownBlock { @MainActor in try audit.restore() }
         let session = AppSession(token: "audit")
@@ -565,7 +581,15 @@ private final class NativeIPadAudit {
         try capture("initial", extra: ["originalMode": modes[0]])
     }
 
-    func restore() throws {
+    func prepareWindowedBaseline() throws {
+        try prepare()
+        try fullScreen(app, id: targetID)
+        try fullScreen(settings, id: "com.apple.Preferences")
+        app.activate()
+        try capture("windowed-baseline", extra: ["baselineMode": "windowedApps"])
+    }
+
+    func restore(_ label: String = "restored") throws {
         guard changedMode, let originalMode, let originalOrientation else { return }
         do {
             // Mode changes preserve remembered sizes. Explicitly zoom both known
@@ -586,7 +610,7 @@ private final class NativeIPadAudit {
             try require(try stable(app) == originalFrame, "target full-screen restoration failed")
             try require(try scene()["interfaceOrientation"] as? String == originalInterfaceOrientation,
                         "target interface orientation restoration failed")
-            try capture("restored", extra: ["restoredMode": originalMode, "cleanup": "passed"])
+            try capture(label, extra: ["restoredMode": originalMode, "cleanup": "passed"])
         } catch {
             attach("cleanup-failure", string: "\(error)\n\(settings.debugDescription)\n\(app.debugDescription)")
             XCTFail("CLEANUP FAILURE (separate from audit outcome): \(error)")
