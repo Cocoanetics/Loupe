@@ -216,6 +216,46 @@ struct SimGeometryTests {
     }
 }
 
+extension SimGeometryTests {
+    @Test func scrollToKeepsRevealsOnTheRequiredAxis() async throws {
+        let fixture = GeometryFixture()
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let cases: [(Frame, CGPoint)] = [
+            // Full-width cells require vertical reveal only.
+            (Frame(x: 420, y: 900, width: 400, height: 40), CGPoint(x: 0, y: -276)),
+            (Frame(x: 420, y: 0, width: 400, height: 40), CGPoint(x: 0, y: 275)),
+            // Full-height columns require horizontal reveal only.
+            (Frame(x: 900, y: 80, width: 40, height: 600), CGPoint(x: -176, y: 0)),
+            (Frame(x: 200, y: 80, width: 40, height: 600), CGPoint(x: 175, y: 0))
+        ]
+        for (frame, expected) in cases {
+            fixture.nodeFrame.value = frame
+            _ = try await SimDriver().performViaBridge(.scrollTo(node: "control"), via: bridge)
+            let action = try #require(fixture.actions.value.last)
+            #expect(action["dx"] as? Double == Double(expected.x))
+            #expect(action["dy"] as? Double == Double(expected.y))
+            // Origins and endpoints must still respect the 24-point safe inset.
+            let start = CGPoint(x: try #require(action["x"] as? Double), y: try #require(action["y"] as? Double))
+            let safe = CGRect(x: 444, y: 104, width: 352, height: 552)
+            #expect(safe.contains(start))
+            #expect(safe.contains(CGPoint(x: start.x + expected.x, y: start.y + expected.y)))
+        }
+    }
+
+    @Test func scrollToAcceptsVisibleTargetsAtWindowEdges() async throws {
+        let fixture = GeometryFixture()
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        for visible in [fixture.frame.value, Frame(x: 440, y: 100, width: 360, height: 560)] {
+            fixture.visibleFrame.value = visible
+            fixture.nodeFrame.value = visible
+            _ = try await SimDriver().performViaBridge(.scrollTo(node: "control"), via: bridge)
+            #expect(fixture.actions.value.isEmpty, "the visible frame need not fit within the safe gesture inset")
+        }
+    }
+}
+
 private final class CursorGeometryDriver: UIDriver {
     let targetDescription = "geometry fixture"
     let actions = Locked<[UIAction]>([])
@@ -234,6 +274,7 @@ private final class CursorGeometryDriver: UIDriver {
 
 private final class GeometryFixture: Sendable {
     let frame = Locked(Frame(x: 420, y: 80, width: 400, height: 600))
+    let visibleFrame = Locked<Frame?>(nil)
     let nodeFrame = Locked(Frame(x: 600, y: 360, width: 40, height: 40))
     let scale = Locked(2.0)
     let status = Locked("ready")
@@ -264,7 +305,7 @@ private final class GeometryFixture: Sendable {
             let windowFrame = status.value == "zero-window" ? Frame(x: 420, y: 80, width: 0, height: 0) : frame.value
             let window: [String: Any] = [
                 "id": "window-0", "identifier": "content", "frame": Self.raw(windowFrame),
-                "visibleBounds": Self.raw(windowFrame), "isHittable": true
+                "visibleBounds": Self.raw(visibleFrame.value ?? windowFrame), "isHittable": true
             ]
             result = [
                 "bundleID": "fixture.app", "appState": status.value == "background" ? 2 : 4,

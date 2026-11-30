@@ -158,7 +158,9 @@ extension SimDriver {
             case .scrollTo(let node):
                 let target = try await locate(node, via: bridge)
                 let geometry = try await inputGeometry(via: bridge)
-                let bounds = try safeBounds(geometry)
+                // Visibility uses window edges; safe insets apply only to the gesture.
+                let visible = try geometry.requireWindow().visibleBounds!
+                let bounds = CGRect(x: visible.x, y: visible.y, width: visible.width, height: visible.height)
                 let frame = target.node.frame!
                 if bounds.contains(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)) {
                     return ActionResult(message: "\(describe(target.node)) is already on screen")
