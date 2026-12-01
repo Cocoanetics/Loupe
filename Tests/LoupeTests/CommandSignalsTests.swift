@@ -11,16 +11,8 @@ struct CommandSignalsTests {
     func interruptedCommandStopsItsOwnedProcesses(_ signal: Int32, _ graceful: Bool) async throws {
         let fixture = try CommandSignalFixture()
         defer { fixture.cleanup() }
-        let control = Process()
-        control.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        control.arguments = ["30"]
-        control.standardOutput = FileHandle.nullDevice
-        control.standardError = FileHandle.nullDevice
-        try control.run()
-        defer {
-            if control.isRunning { control.terminate() }
-            control.waitUntilExit()
-        }
+        let control = try ToolControlProcess()
+        defer { control.cleanup() }
         // Swift Testing runs this closure in its own process. Signals reach only
         // that command parent, never the test runner or the owned tool's group.
         let directory = fixture.directory.path
@@ -80,7 +72,7 @@ struct CommandSignalsTests {
         }
         let outcome = await CommandSignals.run {
             let script = """
-                /bin/sh -c 'trap "" TERM; printf "%s\\n" "$$" > "$1"; while :; do :; done' fixture "$2" &
+                /bin/sh -c 'trap "" TERM; printf "%s\\n" "$$" > "$1"; exec /bin/sleep 30' fixture "$2" &
                 printf '%s\\n' "$$" > "$1"
                 wait
                 """

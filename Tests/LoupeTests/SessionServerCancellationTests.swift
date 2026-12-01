@@ -34,7 +34,8 @@ struct SessionServerCancellationTests {
             watchdog.stop()
             sockets.close()
         }
-        let reader = Task.detached { LiveSessionServer.readRequest(from: sockets.first) }
+        let worker = SessionSocketWorker()
+        let reader = await worker.startRead(from: sockets.first)
         let started = await Self.waitForTimeout(on: sockets.first, option: SO_RCVTIMEO)
 
         reader.cancel()
@@ -52,7 +53,8 @@ struct SessionServerCancellationTests {
             watchdog.stop()
             sockets.close()
         }
-        let reader = Task.detached { LiveSessionServer.readRequest(from: sockets.first) }
+        let worker = SessionSocketWorker()
+        let reader = await worker.startRead(from: sockets.first)
         let first = Data("partial ".utf8)
         let last = Data("request\n".utf8)
 
@@ -77,11 +79,12 @@ struct SessionServerCancellationTests {
         var bufferSize: Int32 = 1024
         #expect(setsockopt(sockets.first, SOL_SOCKET, SO_SNDBUF, &bufferSize,
                           socklen_t(MemoryLayout<Int32>.size)) == 0)
-        let writer = Task.detached {
-            try LiveSessionServer.writeResponse(Data(repeating: 65, count: 1_048_576), to: sockets.first)
+        let worker = SessionSocketWorker()
+        let writer = await worker.startWrite(Data(repeating: 65, count: 1_048_576), to: sockets.first)
+        let started = await Self.offPool {
+            var peer = pollfd(fd: sockets.second, events: Int16(POLLIN), revents: 0)
+            return poll(&peer, 1, 1000) == 1
         }
-        var peer = pollfd(fd: sockets.second, events: Int16(POLLIN), revents: 0)
-        let started = poll(&peer, 1, 1000) == 1
 
         writer.cancel()
         switch await writer.result {
@@ -94,19 +97,63 @@ struct SessionServerCancellationTests {
     }
 
     private static func waitForTimeout(on descriptor: Int32, option: Int32) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while ContinuousClock.now < deadline {
-            var timeout = timeval()
-            var size = socklen_t(MemoryLayout<timeval>.size)
-            if getsockopt(descriptor, SOL_SOCKET, option, &timeout, &size) == 0,
-               timeout.tv_sec != 0 || timeout.tv_usec != 0 { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+        await offPool {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while ContinuousClock.now < deadline {
+                var timeout = timeval()
+                var size = socklen_t(MemoryLayout<timeval>.size)
+                if getsockopt(descriptor, SOL_SOCKET, option, &timeout, &size) == 0,
+                   timeout.tv_sec != 0 || timeout.tv_usec != 0 { return true }
+                usleep(10_000)
+            }
+            return false
         }
-        return false
+    }
+
+    private static func offPool<Value: Sendable>(
+        _ operation: @escaping @Sendable () -> Value
+    ) async -> Value {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: operation()) }
+        }
     }
 
     private static func write(_ data: Data, to descriptor: Int32) -> Int {
         data.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+    }
+}
+
+/// Blocking socket calls must retain a real Task cancellation context without
+/// occupying Swift's cooperative workers. A separate serial executor also lets
+/// the test await readiness while the operation is still inside read or write.
+private actor SessionSocketWorker {
+    nonisolated let executor = SessionSocketExecutor()
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executor.asUnownedSerialExecutor() }
+
+    func startRead(from descriptor: Int32) -> Task<Data?, Never> {
+        Task { read(from: descriptor) }
+    }
+
+    func startWrite(_ data: Data, to descriptor: Int32) -> Task<Void, any Error> {
+        Task { try write(data, to: descriptor) }
+    }
+
+    private func read(from descriptor: Int32) -> Data? {
+        LiveSessionServer.readRequest(from: descriptor)
+    }
+
+    private func write(_ data: Data, to descriptor: Int32) throws {
+        try LiveSessionServer.writeResponse(data, to: descriptor)
+    }
+}
+
+private final class SessionSocketExecutor: SerialExecutor {
+    private let queue = DispatchQueue(label: "LoupeTests.SessionSocketWorker")
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        let executor = asUnownedSerialExecutor()
+        queue.async { job.runSynchronously(on: executor) }
     }
 }
 

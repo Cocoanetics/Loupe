@@ -31,10 +31,11 @@ struct BridgeRunToolTests {
     func timeoutKillsAndReapsChild(_ ignoresTermination: Bool) async throws {
         let fixture = try ToolProcessFixture()
         defer { fixture.cleanup() }
-        // A builtin loop leaves no descendants holding the pipes when SIGKILL
-        // is needed. Publish readiness only after installing the TERM handler.
-        let script = ignoresTermination ? "while :; do :; done" : "exec /bin/sleep 30"
-        let task = Task { try await fixture.run(script, timeout: 1, ignoringTermination: ignoresTermination) }
+        // exec preserves ignored SIGTERM without leaving a CPU-spinning shell
+        // or descendants holding the pipes. Publish readiness after the trap.
+        let task = Task {
+            try await fixture.run("exec /bin/sleep 30", timeout: 1, ignoringTermination: ignoresTermination)
+        }
         let pid = try await fixture.readyPID(for: task)
 
         switch await task.result {
@@ -50,8 +51,9 @@ struct BridgeRunToolTests {
     func cancellationKillsAndReapsChild(_ ignoresTermination: Bool) async throws {
         let fixture = try ToolProcessFixture()
         defer { fixture.cleanup() }
-        let script = ignoresTermination ? "while :; do :; done" : "exec /bin/sleep 30"
-        let task = Task { try await fixture.run(script, timeout: 30, ignoringTermination: ignoresTermination) }
+        let task = Task {
+            try await fixture.run("exec /bin/sleep 30", timeout: 30, ignoringTermination: ignoresTermination)
+        }
         let pid = try await fixture.readyPID(for: task)
         task.cancel()
 
@@ -68,28 +70,22 @@ struct BridgeRunToolTests {
     func stoppingToolTerminatesItsProcessGroup(_ cancel: Bool, _ exitsFirst: Bool) async throws {
         let fixture = try ToolProcessFixture()
         defer { fixture.cleanup() }
-        let control = Process()
-        control.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        control.arguments = ["30"]
-        control.standardOutput = FileHandle.nullDevice
-        control.standardError = FileHandle.nullDevice
-        try control.run()
-        defer {
-            if control.isRunning { control.terminate() }
-            control.waitUntilExit()
-        }
+        let control = try ToolControlProcess()
+        defer { control.cleanup() }
         // The parent exits naturally or on TERM, but its descendant ignores TERM
         // and retains both output pipes. Stopping must still reach that descendant.
         let script = """
-            /bin/sh -c 'trap "" TERM; printf "%s\\n" "$$" > "$1"; while :; do :; done' fixture "$2" &
+            /bin/sh -c 'trap "" TERM; /bin/ps -o pgid= -p "$$" > "$2" || exit 99;
+                printf "%s\\n" "$$" > "$1"; exec /bin/sleep 30' fixture "$2" "$3" &
             \(exitsFirst ? "exit 0" : "wait")
             """
         let task = Task { try await fixture.run(script, timeout: cancel ? 30 : 2) }
         let pid = try await fixture.readyPID(for: task)
         let descendant = try await fixture.readyDescendantPID(for: task)
-        // getpgid cannot query an exited leader on macOS; its live descendant
-        // still identifies the owned group, whose ID must equal the leader PID.
-        #expect(getpgid(descendant) == pid, "the descendant must inherit the tool's group")
+        // Snapshot the group before readiness: the native timeout may finish
+        // before this Swift continuation is scheduled on a busy test runner.
+        let descendantGroup = try #require(fixture.descendantGroup)
+        #expect(descendantGroup == pid, "the descendant must inherit the tool's group")
         #expect(getpgid(control.processIdentifier) != pid)
         if exitsFirst { #expect(try await Self.waitUntilStopped(pid), "the parent did not exit before stopping") }
         if cancel { task.cancel() }
@@ -183,12 +179,67 @@ struct BridgeRunToolTests {
     }
 }
 
+/// A control outside the tool's group must remain alive through cleanup. Native
+/// reaping avoids Foundation Process's run-loop dependency on cooperative workers.
+final class ToolControlProcess {
+    let processIdentifier: pid_t
+    private var reaped = false
+
+    init() throws {
+        var attributes: posix_spawnattr_t?
+        try Self.check(posix_spawnattr_init(&attributes))
+        defer { posix_spawnattr_destroy(&attributes) }
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        sigaddset(&defaults, SIGTERM)
+        try Self.check(posix_spawnattr_setsigdefault(&attributes, &defaults))
+        var mask = sigset_t()
+        sigemptyset(&mask)
+        try Self.check(posix_spawnattr_setsigmask(&attributes, &mask))
+        try Self.check(posix_spawnattr_setflags(
+            &attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)))
+        let values: [String] = ["/bin/sleep", "30"]
+        let arguments = values.map { strdup($0) } + [nil]
+        let environment: [UnsafeMutablePointer<CChar>?] = [nil]
+        defer { arguments.forEach { free($0) } }
+        var child: pid_t = 0
+        let result = arguments.withUnsafeBufferPointer { arguments in
+            environment.withUnsafeBufferPointer { environment in
+                posix_spawn(&child, "/bin/sleep", nil, &attributes,
+                            arguments.baseAddress!, environment.baseAddress!)
+            }
+        }
+        try Self.check(result)
+        processIdentifier = child
+    }
+
+    var isRunning: Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(processIdentifier, PROC_PIDTBSDINFO, 0, &info, size) == size else { return false }
+        return info.pbi_status != SZOMB
+    }
+
+    func cleanup() {
+        guard !reaped else { return }
+        kill(processIdentifier, SIGTERM)
+        var status: Int32 = 0
+        while waitpid(processIdentifier, &status, 0) == -1 && errno == EINTR {}
+        reaped = true
+    }
+
+    private static func check(_ status: Int32) throws {
+        guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO) }
+    }
+}
+
 /// A separate watchdog releases blocked pipe reads even if process management
 /// regresses. Its intervention is always a test failure, never a successful timeout.
 private final class ToolProcessFixture: @unchecked Sendable {
     private let directory: URL
     private let pidFile: URL
     private let descendantPIDFile: URL
+    private let descendantGroupFile: URL
     private let watchdog: DispatchSourceTimer
     private let lock = NSLock()
     private var finished = false
@@ -198,6 +249,7 @@ private final class ToolProcessFixture: @unchecked Sendable {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("loupe-tool-\(UUID())")
         pidFile = directory.appendingPathComponent("child.pid")
         descendantPIDFile = directory.appendingPathComponent("descendant.pid")
+        descendantGroupFile = directory.appendingPathComponent("descendant.pgid")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         watchdog = DispatchSource.makeTimerSource(queue: .global())
         watchdog.schedule(deadline: .now() + 15, repeating: .milliseconds(50))
@@ -216,6 +268,10 @@ private final class ToolProcessFixture: @unchecked Sendable {
 
     var pid: pid_t? {
         readPID(at: pidFile)
+    }
+
+    var descendantGroup: pid_t? {
+        readPID(at: descendantGroupFile)
     }
 
     private func readPID(at file: URL) -> pid_t? {
@@ -237,7 +293,7 @@ private final class ToolProcessFixture: @unchecked Sendable {
         return try await Bridge.runTool(
             executable: URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", "\(setup)printf '%s\\n' \"$$\" > \"$1\" || exit 99; \(script)",
-                        "fixture", pidFile.path, descendantPIDFile.path],
+                        "fixture", pidFile.path, descendantPIDFile.path, descendantGroupFile.path],
             timeout: timeout)
     }
 
