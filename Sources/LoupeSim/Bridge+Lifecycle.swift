@@ -138,14 +138,31 @@ extension Bridge {
         }
     }
 
-    static func start(on udid: String) async throws -> Bridge {
+    /// Startup seams exercise the real readiness/ownership path without a simulator.
+    struct StartupOperations: Sendable {
+        var prepare: @Sendable (String) async throws -> Void = { udid in
+            _ = try? await Simctl.run(["terminate", udid, bundleID], timeout: 20)
+        }
+        var launch: @Sendable (Bridge) async throws -> DetachedHost = { bridge in
+            try await startViaXcodebuild(on: bridge.udid, port: bridge.port, token: bridge.token)
+        }
+        var terminate: @Sendable (DetachedHost) async -> Void = { await $0.terminate() }
+        var answers: @Sendable (Bridge, TimeInterval) async throws -> Bool = { try await $0.answers(within: $1) }
+    }
+
+    static func start(
+        on udid: String, registry: URL = root, operations: StartupOperations = StartupOperations(),
+        readinessTimeout: TimeInterval = 120
+    ) async throws -> Bridge {
         // Survives the restart, so a reconnect does not lose which app is being
         // driven.
-        let previousApp = (try? load(udid))?.app
+        let previousApp = (try? load(udid, registry: registry))?.app
         // Launching an app that is already running re-focuses it and ignores the
         // new environment, so a stale runner would keep its old port and the
         // wait below would time out with everything apparently fine.
-        _ = try? await Simctl.run(["terminate", udid, bundleID], timeout: 20)
+        try Task.checkCancellation()
+        try await operations.prepare(udid)
+        try Task.checkCancellation()
 
         let port = try freePort()
         let token = UUID().uuidString
@@ -157,19 +174,36 @@ extension Bridge {
         // produces is an ordinary app, so the moment it backgrounds itself to
         // drive the app under test, iOS suspends it and the socket dies. Under
         // xcodebuild, testmanagerd owns the session and keeps it alive.
-        try await startViaXcodebuild(on: udid, port: port, token: token)
-        if try await bridge.answers(within: 120) {
-            var descriptor = (try? load(udid)) ?? Descriptor(
-                udid: udid, port: port, token: token, startedAt: Date(), app: previousApp)
-            descriptor.port = port
-            descriptor.token = token
-            descriptor.startedAt = Date()
-            descriptor.runnerRevision = runnerRevision
-            try save(descriptor)
-            return bridge
+        let host = try await operations.launch(bridge)
+        do {
+            try Task.checkCancellation()
+            let ready = try await operations.answers(bridge, readinessTimeout)
+            try Task.checkCancellation()
+            guard ready else { throw startupTimeout(port: port, seconds: readinessTimeout) }
+        } catch {
+            // Only this attempt owns this handle. A later attempt, or another
+            // device's shared bridge, must never be stopped by this failure.
+            await operations.terminate(host)
+            if error is CancellationError { throw error }
+            if let error = error as? URLError, error.code == .cancelled { throw error }
+            throw startupTimeout(port: port, seconds: readinessTimeout)
         }
-        throw LoupeError.timeout(
-            "the simulator bridge did not answer on port \(port) within 120s. Check that "
+
+        // Readiness transfers ownership to the shared bridge. A registry write
+        // failure must not tear down an established session.
+        var descriptor = (try? load(udid, registry: registry)) ?? Descriptor(
+            udid: udid, port: port, token: token, startedAt: Date(), app: previousApp)
+        descriptor.port = port
+        descriptor.token = token
+        descriptor.startedAt = Date()
+        descriptor.runnerRevision = runnerRevision
+        try save(descriptor, registry: registry)
+        return bridge
+    }
+
+    private static func startupTimeout(port: UInt16, seconds: TimeInterval) -> LoupeError {
+        LoupeError.timeout(
+            "the simulator bridge did not answer on port \(port) within \(seconds.formatted())s. Check that "
                 + "`xcodebuild` can reach this device. Rebuild Loupe and the bridge from the same checkout.")
     }
 
@@ -177,7 +211,7 @@ extension Bridge {
     /// ends, so waiting for xcodebuild to exit would wait forever.
     private static func startViaXcodebuild(
         on udid: String, port: UInt16, token: String
-    ) async throws {
+    ) async throws -> DetachedHost {
         guard let testRun = xctestrunURL() else {
             throw LoupeError.failed(
                 "the bridge runner could not be started, and no .xctestrun was found to retry "
@@ -188,28 +222,18 @@ extension Bridge {
         // Only one runner per device: a previous session's xcodebuild keeps its
         // test alive forever, so without this they accumulate.
         await stopXcodebuild(for: udid)
+        try Task.checkCancellation()
         let patched = try patch(testRun, port: port, token: token, udid: udid)
 
-        // Detached through `nohup … &`, not spawned as a child. The test never
-        // ends, so xcodebuild never exits; as a child it would be torn down when
-        // this short-lived CLI process does, taking the bridge with it — which
-        // showed up as the connection dropping mid-flow on the *next* command.
-        let command = [
-            "nohup", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
-            "-xctestrun", quoted(patched.path),
-            "-destination", quoted("platform=iOS Simulator,id=\(udid)"),
-            "-derivedDataPath", quoted(buildScratch.path),
-            "-only-testing:LoupeBridgeUITests/BridgeServer/testServe",
-            ">/dev/null", "2>&1", "&"
-        ].joined(separator: " ")
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
+        // A separate session plus nohup lets the bridge survive this short-lived
+        // CLI. Unlike `nohup … &`, native spawning also retains the exact host.
+        return try DetachedHost.launch([
+            "/usr/bin/xcrun", "xcodebuild", "test-without-building",
+            "-xctestrun", patched.path,
+            "-destination", "platform=iOS Simulator,id=\(udid)",
+            "-derivedDataPath", buildScratch.path,
+            "-only-testing:LoupeBridgeUITests/BridgeServer/testServe"
+        ])
     }
 
     /// Write the bridge's port and token into a copy of the test plan, since
@@ -260,10 +284,6 @@ extension Bridge {
         // pkill returns before the process is gone; give it a beat so the port
         // it held is free.
         try? await Task.sleep(for: .milliseconds(600))
-    }
-
-    private static func quoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private static func xctestrunURL() -> URL? {
