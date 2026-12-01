@@ -4,15 +4,55 @@ on:
   pull_request:
     paths:
       - '.github/workflows/swiftlint.yml'
+      - '.github/tests/verify-swiftlint.rb'
       - '.swiftlint.yml'
+      - '.swiftlint-version'
       - '**/*.swift'
   push:
     branches: [main]
 
 jobs:
   lint:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: brew install swiftlint
+      - name: Test SwiftLint workflow
+        run: ruby .github/tests/verify-swiftlint.rb
+      - name: Install SwiftLint
+        env:
+          # SHA-256 of 0.65.1/swiftlint_linux_amd64.zip; update with the version pin.
+          SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+        run: |
+          version="$(cat .swiftlint-version)"
+          curl -fsSL -o "$RUNNER_TEMP/swiftlint.zip" \
+            "https://github.com/realm/SwiftLint/releases/download/${version}/swiftlint_linux_amd64.zip"
+          printf '%s  %s\n' "$SWIFTLINT_SHA256" "$RUNNER_TEMP/swiftlint.zip" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/swiftlint"
+          unzip -oq "$RUNNER_TEMP/swiftlint.zip" swiftlint-static -d "$RUNNER_TEMP/swiftlint"
+          mv "$RUNNER_TEMP/swiftlint/swiftlint-static" "$RUNNER_TEMP/swiftlint/swiftlint"
+          chmod +x "$RUNNER_TEMP/swiftlint/swiftlint"
+          echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
+          # Without SourceKit, SwiftLint assumes Swift 5 and skips newer syntax checks.
+          echo "SWIFTLINT_SWIFT_VERSION=$(sed -n 's/^\/\/ swift-tools-version: //p' Package.swift)" >> "$GITHUB_ENV"
+      - name: Verify SwiftLint version
+        run: |
+          swiftlint --version
+          test "$(swiftlint --version)" = "$(cat .swiftlint-version)"
+      - name: Report Linux rule support
+        # 0.65.1's static binary cannot run statement_position (requires SourceKit).
+        # Keep the configuration intact and fail if another enabled rule needs it.
+        run: |
+          swiftlint rules --enabled | tee "$RUNNER_TEMP/swiftlint-rules.txt"
+          awk -F '|' '
+            $5 ~ /yes/ && $8 ~ /yes/ {
+              gsub(/ /, "", $2)
+              if ($2 == "statement_position") {
+                print "::warning::statement_position is unavailable in static Linux SwiftLint (requires SourceKit)."
+              } else {
+                print "::error::Enabled rule requires SourceKit: " $2
+                unsupported = 1
+              }
+            }
+            END { exit unsupported }
+          ' "$RUNNER_TEMP/swiftlint-rules.txt"
       - run: swiftlint lint --strict
