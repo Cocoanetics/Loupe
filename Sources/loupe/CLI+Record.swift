@@ -82,7 +82,7 @@ struct Record: AsyncParsableCommand {
     }
 
     /// What one recording is told to do.
-    private struct Filming {
+    private struct Filming: Sendable {
         var record: RecordOptions
         var region: RecordRegion?
         var actions: [UIAction]
@@ -104,18 +104,13 @@ struct Record: AsyncParsableCommand {
     private func film(_ parsed: Target, to url: URL, _ filming: Filming) async throws -> RecordingResult {
         let options = target.options()
         let pin = output.appstore
-        let task = Task {
+        let outcome = await CommandSignals.run {
             try await Loupe.record(
                 parsed, to: url, options: options, record: filming.record, region: filming.region,
                 actions: filming.actions, stop: filming.stop, pinStatusBar: pin)
         }
-        signal(SIGINT, SIG_IGN)
-        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-        interrupt.setEventHandler { task.cancel() }
-        interrupt.resume()
-        defer { interrupt.cancel() }
         do {
-            return try await task.value
+            return try outcome.result.get()
         } catch is CancellationError {
             // Ctrl-C before filming began: nothing was recorded, and simctl is gone.
             throw LoupeError.failed("interrupted before the recording started")
