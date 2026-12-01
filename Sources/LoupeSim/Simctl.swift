@@ -76,13 +76,6 @@ enum Simctl {
     /// caching a stale toolchain location.
     private static let xcrun = URL(fileURLWithPath: "/usr/bin/xcrun")
 
-    /// `Process` is blocking, and a wedged simulator must not take a Swift
-    /// concurrency thread down with it — so every invocation hops onto this queue
-    /// instead of stalling the cooperative pool. Concurrent because independent
-    /// simctl calls (and the two pipe readers below) genuinely are independent.
-    private static let queue = DispatchQueue(
-        label: "com.cocoanetics.loupe.simctl", qos: .userInitiated, attributes: .concurrent)
-
     struct Output: Sendable {
         var status: Int32
         var out: String
@@ -108,12 +101,21 @@ enum Simctl {
     ) async throws -> Output {
         // Marked here, before the hop: the queue does not carry the call's trace.
         try await CallTrace.during("`xcrun simctl \(args.joined(separator: " "))`") {
-            try await withCheckedThrowingContinuation { continuation in
-                queue.async {
-                    continuation.resume(
-                        with: Result { try runBlocking(args, timeout: timeout, environment: environment) })
-                }
+            let output: ToolProcess.Output
+            do {
+                output = try await ToolProcess.run(
+                    executable: xcrun, arguments: ["simctl"] + args,
+                    timeout: timeout, environment: environment)
+            } catch let error as LoupeError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw LoupeError.failed(
+                    "could not run `/usr/bin/xcrun simctl`: \(error.localizedDescription)\n"
+                        + "  Fix: install Xcode command line tools and check `xcode-select -p`.")
             }
+            return Output(status: output.status, out: text(output.out), err: text(output.err))
         }
     }
 
@@ -131,73 +133,6 @@ enum Simctl {
 
     static func failureMessage(args: [String], output: Output) -> String {
         "`xcrun simctl \(args.joined(separator: " "))` failed (exit \(output.status)):\n\(output.diagnostics)"
-    }
-
-    private static func runBlocking(
-        _ args: [String], timeout: Double, environment: [String: String]
-    ) throws -> Output {
-        let process = Process()
-        process.executableURL = xcrun
-        process.arguments = ["simctl"] + args
-        // The caller's environment is inherited on purpose: that is exactly how
-        // `SIMCTL_CHILD_*` variables already exported in the shell reach an app
-        // started by `simctl launch`. Per-call additions are layered on top.
-        if !environment.isEmpty {
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in
-                new
-            }
-        }
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        process.standardInput = FileHandle.nullDevice
-
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            throw LoupeError.failed(
-                "could not run `/usr/bin/xcrun simctl`: \(error.localizedDescription)\n"
-                    + "  Fix: install Xcode command line tools and check `xcode-select -p`.")
-        }
-
-        // Drain both pipes on their own threads *before* waiting for exit.
-        // `simctl list devices --json` is well past the 64 KB pipe buffer, so
-        // waiting first and reading second would deadlock on a busy Mac.
-        let outBytes = Locked(Data())
-        let errBytes = Locked(Data())
-        let readers = DispatchGroup()
-        let outHandle = outPipe.fileHandleForReading
-        let errHandle = errPipe.fileHandleForReading
-        queue.async(group: readers) { outBytes.value = (try? outHandle.readToEnd()) ?? Data() }
-        queue.async(group: readers) { errBytes.value = (try? errHandle.readToEnd()) ?? Data() }
-
-        if finished.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            if finished.wait(timeout: .now() + 5) == .timedOut {
-                // SIGTERM is a request; a simctl wedged inside CoreSimulator can
-                // sit on it, and waiting for that is the hang this path exists to end.
-                kill(process.processIdentifier, SIGKILL)
-                _ = finished.wait(timeout: .now() + 2)
-            }
-            _ = readers.wait(timeout: .now() + 2)
-            throw LoupeError.timeout(
-                "`xcrun simctl \(args.joined(separator: " "))` did not finish within \(Int(timeout))s")
-        }
-        // Exited, but a child it left behind can hold the pipes open, and then
-        // the readers never see end-of-file. Give up on them rather than on the call.
-        if readers.wait(timeout: .now() + 10) == .timedOut {
-            throw LoupeError.timeout(
-                "`xcrun simctl \(args.joined(separator: " "))` exited, but its output never closed")
-        }
-
-        return Output(
-            status: process.terminationStatus,
-            out: text(outBytes.value),
-            err: text(errBytes.value))
     }
 
     /// Decoding that cannot fail, on purpose.
@@ -346,7 +281,7 @@ private struct DeviceTypeListPayload: Decodable {
 /// ``SimDriver`` is a `Sendable` class whose resolved-device cache is written by
 /// async work but read from the *synchronous* ``UIDriver/targetDescription``
 /// property, so an actor does not fit. A lock does, and it is also what lets the
-/// two pipe-reader threads above hand their bytes back.
+/// two pipe-reader threads hand their bytes back.
 final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: Value
