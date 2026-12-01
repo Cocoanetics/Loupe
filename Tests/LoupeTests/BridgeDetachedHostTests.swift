@@ -6,6 +6,17 @@ import Testing
 
 @Suite("Detached bridge host cleanup")
 struct BridgeDetachedHostTests {
+    @Test func publishedChildPIDIsReadAtDeadline() async throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loupe-child-ready-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("1234\n".utf8).write(to: file)
+
+        // A delayed wakeup must still observe readiness already published by
+        // the child, even if the poller's deadline has elapsed in the meantime.
+        #expect(try await Self.childPID(at: file, timeout: 0) == 1234)
+    }
+
     @Test func terminatesOwnedSessionIncludingChildProcessGroups() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("loupe-detached-host-\(UUID())")
@@ -27,7 +38,9 @@ struct BridgeDetachedHostTests {
                 "/bin/sh", "-c", "trap '' TERM; while :; do /bin/sleep 1; done"
             ])
             hosts.append(control)
-            let child = try #require(try await Self.childPID(at: childFile))
+            let child = try #require(
+                try await Self.childPID(at: childFile),
+                "fixture child did not publish its PID; host running: \(Self.isRunning(host.pid))")
             #expect(getsid(host.pid) == host.pid)
             #expect(getsid(child) == host.pid)
             #expect(getpgid(child) != host.pid)
@@ -48,16 +61,17 @@ struct BridgeDetachedHostTests {
         if let failure { throw failure }
     }
 
-    private static func childPID(at file: URL) async throws -> pid_t? {
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline {
+    private static func childPID(at file: URL, timeout: TimeInterval = 30) async throws -> pid_t? {
+        // Parallel CI can delay both subprocess startup and this task's wakeup.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        while true {
             if let text = try? String(contentsOf: file, encoding: .utf8),
                let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 {
                 return pid
             }
+            guard ContinuousClock.now < deadline else { return nil }
             try await Task.sleep(for: .milliseconds(20))
         }
-        return nil
     }
 
     private static func isRunning(_ pid: pid_t) -> Bool {
