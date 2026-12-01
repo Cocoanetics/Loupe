@@ -16,7 +16,6 @@ public final class LiveSessionServer: @unchecked Sendable {
 
     /// The recording held between `record start` and `record stop`, if any.
     private let recorder = SessionRecorder()
-    private var terminationSource: DispatchSourceSignal?
 
     /// Tracks liveness for the idle watchdog. An actor rather than a lock:
     /// NSLock is unavailable from async contexts under Swift 6, and this is
@@ -52,43 +51,29 @@ public final class LiveSessionServer: @unchecked Sendable {
         self.driver = driver
 
         let listener = try bindLoopback()
-        try publish(port: listener.port)
-
         defer {
             close(listener.socketFD)
             LiveSession.remove(name)
         }
+        try publish(port: listener.port)
+        let connections = Self.acceptedConnections(on: listener.socketFD)
 
-        startIdleWatchdog()
-        finalizeRecordingOnTermination()
+        let watchdog = startIdleWatchdog()
+        defer { watchdog?.cancel() }
 
-        for await clientFD in acceptedConnections(on: listener.socketFD) {
+        for await clientFD in connections.stream {
             await handle(clientFD)
             if shouldStop { break }
         }
+        // Let the accept thread finish before its descriptor can be reused by
+        // another socket. Closing a listener does not reliably release accept.
+        connections.stop()
+        _ = await Self.waitForAcceptThread(connections.exited)
         // A recording nobody stopped must still end properly, or the file is
-        // unplayable and a simctl child is left filming.
+        // unplayable and a simctl child is left filming. Cancellation follows
+        // this same cleanup path instead of exiting before children are gone.
         await recorder.abandon()
         await driver.shutdown()
-    }
-
-    /// `session close` sends SIGTERM, whose default action would end this
-    /// process mid-write. Stop the recording first; the file is then at least
-    /// playable, and no recorder process outlives the session.
-    private func finalizeRecordingOnTermination() {
-        signal(SIGTERM, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
-        let recorder = self.recorder
-        let name = self.name
-        source.setEventHandler {
-            Task.detached {
-                await recorder.abandon()
-                LiveSession.remove(name)
-                exit(0)
-            }
-        }
-        source.resume()
-        terminationSource = source
     }
 
     /// Listen on an ephemeral loopback port. Loopback because nothing about this
@@ -134,30 +119,14 @@ public final class LiveSessionServer: @unchecked Sendable {
             Data("loupe: session '\(name)' listening on 127.0.0.1:\(port)\n".utf8))
     }
 
-    /// Accept on a dedicated thread: the main actor must stay free for WebKit,
-    /// and a blocking accept() would otherwise squat a cooperative thread.
-    private func acceptedConnections(on listenFD: Int32) -> AsyncStream<Int32> {
-        AsyncStream<Int32> { continuation in
-            let thread = Thread {
-                while true {
-                    let clientFD = accept(listenFD, nil, nil)
-                    if clientFD < 0 { continuation.finish(); return }
-                    continuation.yield(clientFD)
-                }
-            }
-            thread.stackSize = 512 * 1024
-            thread.start()
-        }
-    }
-
-    private func startIdleWatchdog() {
-        guard idleTimeout > 0 else { return }
+    private func startIdleWatchdog() -> Task<Void, Never>? {
+        guard idleTimeout > 0 else { return nil }
         let clock = self.clock
         let name = self.name
         let timeout = self.idleTimeout
-        Task.detached {
+        return Task.detached {
             while true {
-                try? await Task.sleep(for: .seconds(30))
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 let idle = await clock.idleSeconds()
                 guard idle > timeout else { continue }
                 // Exiting is the cleanup: the descriptor goes with it, and a stale
@@ -172,15 +141,7 @@ public final class LiveSessionServer: @unchecked Sendable {
 
     private func handle(_ clientFD: Int32) async {
         defer { close(clientFD) }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let bytesRead = read(clientFD, &buffer, buffer.count)
-            if bytesRead <= 0 { break }
-            data.append(contentsOf: buffer[0..<bytesRead])
-            if data.last == 0x0A { break }
-        }
-        guard !data.isEmpty else { return }
+        guard let data = Self.readRequest(from: clientFD) else { return }
 
         var response = LiveSession.Response(succeeded: false)
         do {
@@ -197,6 +158,25 @@ public final class LiveSessionServer: @unchecked Sendable {
                 succeeded: false, error: (error as? LoupeError)?.errorDescription ?? "\(error)")
         }
         try? reply(response, to: clientFD)
+    }
+
+    static func readRequest(from clientFD: Int32) -> Data? {
+        // A connected client may not have sent its request yet. Wake the read
+        // periodically so cancellation can still stop the session promptly.
+        var receiveTimeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        guard setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout,
+                         socklen_t(MemoryLayout<timeval>.size)) == 0 else { return nil }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            guard !Task.isCancelled else { return nil }
+            let bytesRead = read(clientFD, &buffer, buffer.count)
+            if bytesRead < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+            if bytesRead <= 0 { break }
+            data.append(contentsOf: buffer[0..<bytesRead])
+            if data.last == 0x0A { break }
+        }
+        return Task.isCancelled || data.isEmpty ? nil : data
     }
 
     private func perform(_ request: LiveSession.Request) async throws -> LiveSession.Response {
@@ -243,13 +223,102 @@ public final class LiveSessionServer: @unchecked Sendable {
 
     private func reply(_ response: LiveSession.Response, to clientFD: Int32) throws {
         let data = try JSONEncoder().encode(response)
+        try Self.writeResponse(data, to: clientFD)
+    }
+
+    static func writeResponse(_ data: Data, to clientFD: Int32) throws {
+        // A client that stops reading must not keep shutdown waiting in write.
+        var sendTimeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        guard setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout,
+                         socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+            throw LoupeError.failed("could not set response timeout")
+        }
         try data.withUnsafeBytes { raw in
             var sent = 0
             while sent < raw.count {
+                try Task.checkCancellation()
                 let written = Darwin.write(
                     clientFD, raw.baseAddress!.advanced(by: sent), raw.count - sent)
+                if written < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                try Task.checkCancellation()
                 guard written > 0 else { throw LoupeError.failed("write failed") }
                 sent += written
+            }
+        }
+    }
+}
+
+extension LiveSessionServer {
+    struct Connections: Sendable {
+        let stream: AsyncStream<Int32>
+        let exited: DispatchSemaphore
+        let stop: @Sendable () -> Void
+    }
+
+    private final class AcceptCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+
+        var requested: Bool { lock.withLock { stopped } }
+        func request() { lock.withLock { stopped = true } }
+    }
+
+    /// Poll on a dedicated thread so the main actor stays free for WebKit.
+    /// Nonblocking accept and a bounded poll keep cancellation independent of
+    /// whether shutdown releases an accept call on the listening socket.
+    static func acceptedConnections(on listenFD: Int32) -> Connections {
+        let exited = DispatchSemaphore(value: 0)
+        let cancellation = AcceptCancellation()
+        let stop: @Sendable () -> Void = { cancellation.request() }
+        let stream = AsyncStream<Int32> { continuation in
+            continuation.onTermination = { _ in stop() }
+            let thread = Thread {
+                defer {
+                    continuation.finish()
+                    exited.signal()
+                }
+                let flags = fcntl(listenFD, F_GETFL)
+                guard flags >= 0, fcntl(listenFD, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+                while !cancellation.requested {
+                    var socket = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                    let ready = poll(&socket, 1, 100)
+                    if cancellation.requested { return }
+                    if ready <= 0 {
+                        guard ready == 0 || errno == EINTR else { return }
+                        continue
+                    }
+                    guard socket.revents & Int16(POLLIN) != 0 else { return }
+                    let clientFD = accept(listenFD, nil, nil)
+                    if clientFD < 0 {
+                        if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                        return
+                    }
+                    // Some platforms inherit the listener's nonblocking flag;
+                    // request reads use a receive timeout instead of spinning.
+                    let clientFlags = fcntl(clientFD, F_GETFL)
+                    guard !cancellation.requested, clientFlags >= 0,
+                          fcntl(clientFD, F_SETFL, clientFlags & ~O_NONBLOCK) == 0 else {
+                        close(clientFD)
+                        continue
+                    }
+                    if case .terminated = continuation.yield(clientFD) {
+                        close(clientFD)
+                        return
+                    }
+                }
+            }
+            thread.stackSize = 512 * 1024
+            thread.start()
+        }
+        return Connections(stream: stream, exited: exited, stop: stop)
+    }
+
+    static func waitForAcceptThread(
+        _ exited: DispatchSemaphore, timeout: DispatchTime = .distantFuture
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: exited.wait(timeout: timeout) == .success)
             }
         }
     }

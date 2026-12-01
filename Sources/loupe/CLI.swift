@@ -71,13 +71,20 @@ struct LoupeCommand: AsyncParsableCommand {
             exit(withError: CleanExit.helpRequest())
         }
         do {
-            var command = try parseAsRoot()
+            let command = try parseAsRoot()
             try HostRoute.check(command)
-            if var asyncCommand = command as? AsyncParsableCommand {
-                try await asyncCommand.run()
-            } else {
-                try command.run()
+            // Recording cancels only filming, so encoding can finish afterwards.
+            if let recording = command as? Record { try await recording.run(); return }
+            let outcome = await CommandSignals.run {
+                var command = command
+                if var asyncCommand = command as? AsyncParsableCommand {
+                    try await asyncCommand.run()
+                } else {
+                    try command.run()
+                }
             }
+            if let number = outcome.signal { exit(withError: ExitCode(128 + number)) }
+            try outcome.result.get()
         } catch {
             exit(withError: error)
         }

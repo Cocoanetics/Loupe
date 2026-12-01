@@ -100,33 +100,20 @@ extension Bridge {
     private static func runTool(
         _ tool: String, _ arguments: [String], timeout: Double
     ) async throws -> ToolOutput {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-                process.arguments = [tool] + arguments
-                let output = Pipe()
-                let errors = Pipe()
-                process.standardOutput = output
-                process.standardError = errors
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                // Drain both pipes before waiting: xcodebuild produces far more
-                // than a pipe buffer holds, and a full buffer deadlocks it.
-                let out = output.fileHandleForReading.readDataToEndOfFile()
-                let err = errors.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                continuation.resume(
-                    returning: ToolOutput(
-                        status: process.terminationStatus,
-                        out: String(bytes: out, encoding: .utf8) ?? "",
-                        err: String(bytes: err, encoding: .utf8) ?? ""))
-            }
-        }
+        try await runTool(
+            executable: URL(fileURLWithPath: "/usr/bin/xcrun"),
+            arguments: [tool] + arguments, timeout: timeout)
+    }
+
+    /// The same process contract, testable without Xcode or a simulator.
+    static func runTool(
+        executable: URL, arguments: [String], timeout: Double
+    ) async throws -> ToolOutput {
+        let output = try await ToolProcess.run(executable: executable, arguments: arguments, timeout: timeout)
+        return ToolOutput(
+            status: output.status,
+            out: String(bytes: output.out, encoding: .utf8) ?? "",
+            err: String(bytes: output.err, encoding: .utf8) ?? "")
     }
 
     // MARK: - Installing and starting
