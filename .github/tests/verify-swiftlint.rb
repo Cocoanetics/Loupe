@@ -4,6 +4,7 @@ require 'yaml'
 require 'open3'
 require 'tmpdir'
 require 'fileutils'
+require 'digest'
 
 workflow_path = ARGV.first || File.expand_path('../workflows/swiftlint.yml', __dir__)
 workflow = YAML.load_file(workflow_path)
@@ -18,7 +19,10 @@ abort 'Push trigger changed' unless events.fetch('push').fetch('branches') == ['
 steps = job.fetch('steps')
 abort 'Checkout version changed' unless steps.first.fetch('uses') == 'actions/checkout@v6'
 abort 'Strict lint command changed' unless steps.any? { |step| step['run'] == 'swiftlint lint --strict' }
-installer = steps.find { |step| step['name'] == 'Install SwiftLint' }.fetch('run')
+install_step = steps.find { |step| step['name'] == 'Install SwiftLint' }
+installer = install_step.fetch('run')
+checksum = install_step.fetch('env', {})['SWIFTLINT_SHA256']
+abort 'Missing archive checksum pin' unless checksum && checksum.match?(/\A[0-9a-f]{64}\z/)
 guard = steps.find { |step| step['name'] == 'Report Linux rule support' }.fetch('run')
 version = File.read(File.expand_path('../../.swiftlint-version', __dir__)).strip
 abort 'Invalid SwiftLint version pin' unless version.match?(/\A\d+\.\d+\.\d+\z/)
@@ -36,12 +40,18 @@ Dir.mktmpdir('verify-swiftlint-') do |dir|
     'GITHUB_PATH' => File.join(dir, 'path'),
     'GITHUB_ENV' => File.join(dir, 'env'),
     'FIXTURE_ARCHIVE' => File.join(dir, 'release.zip'),
+    'SWIFTLINT_SHA256' => Digest::SHA256.file(File.join(dir, 'release.zip')).hexdigest,
+    'UNZIP_MARKER' => File.join(dir, 'unzip-called'),
     'EXPECTED_URL' => "https://github.com/realm/SwiftLint/releases/download/#{version}/swiftlint_linux_amd64.zip"
   }
   curl_stub = <<~BASH
     curl() {
       [[ "$#" == 4 && "$1" == -fsSL && "$2" == -o && "$4" == "$EXPECTED_URL" ]] || return 99
       cp "$FIXTURE_ARCHIVE" "$3"
+    }
+    unzip() {
+      touch "$UNZIP_MARKER"
+      command unzip "$@"
     }
   BASH
   stdout, stderr, status = Open3.capture3(env, '/bin/bash', '-e', '-o', 'pipefail', '-c', curl_stub + installer)
@@ -57,6 +67,26 @@ Dir.mktmpdir('verify-swiftlint-') do |dir|
   abort 'Invalid package tools version' unless tools_version && tools_version.match?(/\A\d+\.\d+(?:\.\d+)?\z/)
   abort 'Missing Swift version override' unless File.read(env.fetch('GITHUB_ENV')).strip == "SWIFTLINT_SWIFT_VERSION=#{tools_version}"
   puts 'PASS: pinned Linux static binary installed and exported'
+
+  # A valid replacement archive reports the same version but has different bytes.
+  File.open(File.join(dir, 'swiftlint-static'), 'a') { |file| file.puts '# replaced release asset' }
+  _, stderr, status = Open3.capture3('zip', '-q', 'tampered.zip', 'swiftlint-static', 'swiftlint', chdir: dir)
+  abort stderr unless status.success?
+  tampered_temp = File.join(dir, 'tampered-runner')
+  FileUtils.mkdir_p(tampered_temp)
+  tampered_env = env.merge(
+    'RUNNER_TEMP' => tampered_temp,
+    'FIXTURE_ARCHIVE' => File.join(dir, 'tampered.zip'),
+    'GITHUB_PATH' => File.join(dir, 'tampered-path'),
+    'GITHUB_ENV' => File.join(dir, 'tampered-env'),
+    'UNZIP_MARKER' => File.join(dir, 'tampered-unzip-called')
+  )
+  stdout, stderr, status = Open3.capture3(tampered_env, '/bin/bash', '-e', '-o', 'pipefail', '-c', curl_stub + installer)
+  abort "Tampered archive was not rejected by checksum:\n#{stdout}#{stderr}" if status.success? || !stdout.include?('FAILED')
+  abort 'Tampered archive was extracted before verification' if File.exist?(tampered_env.fetch('UNZIP_MARKER'))
+  abort 'Tampered binary was installed' if File.exist?(File.join(tampered_temp, 'swiftlint', 'swiftlint'))
+  abort 'Tampered installation exported its environment' if %w[GITHUB_PATH GITHUB_ENV].any? { |key| File.exist?(tampered_env.fetch(key)) }
+  puts 'PASS: tampered archive rejected before extraction or installation'
 
   rule_stub = <<~BASH
     swiftlint() {

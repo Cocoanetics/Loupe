@@ -19,10 +19,14 @@ jobs:
       - name: Test SwiftLint workflow
         run: ruby .github/tests/verify-swiftlint.rb
       - name: Install SwiftLint
+        env:
+          # SHA-256 of 0.65.1/swiftlint_linux_amd64.zip; update with the version pin.
+          SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
         run: |
           version="$(cat .swiftlint-version)"
           curl -fsSL -o "$RUNNER_TEMP/swiftlint.zip" \
             "https://github.com/realm/SwiftLint/releases/download/${version}/swiftlint_linux_amd64.zip"
+          printf '%s  %s\n' "$SWIFTLINT_SHA256" "$RUNNER_TEMP/swiftlint.zip" | sha256sum --check --strict -
           mkdir -p "$RUNNER_TEMP/swiftlint"
           unzip -oq "$RUNNER_TEMP/swiftlint.zip" swiftlint-static -d "$RUNNER_TEMP/swiftlint"
           mv "$RUNNER_TEMP/swiftlint/swiftlint-static" "$RUNNER_TEMP/swiftlint/swiftlint"
