@@ -25,10 +25,11 @@ extension Bridge {
     /// Lifecycle seams keep recovery tests on the production decision path.
     struct LifecycleOperations {
         var health: (Bridge) async throws -> Health = { try await $0.health() }
-        var replace: (String) async throws -> Bridge = { udid in
+        // Validate while the replacement still owns its newly launched host.
+        var replace: (String, (Bridge) async throws -> Void) async throws -> Bridge = { udid, validate in
             let app = try await runnerApp(for: udid)
             try await install(app, on: udid)
-            return try await start(on: udid)
+            return try await start(on: udid, validate: validate)
         }
         var select: (Bridge, String) async throws -> Void = { try await $0.select(bundleID: $1) }
     }
@@ -48,12 +49,14 @@ extension Bridge {
         ) { return bridge }
         try Task.checkCancellation()
         do {
-            let bridge = try await operations.replace(udid)
-            let health = try await operations.health(bridge)
-            guard health.compatible else {
-                throw LoupeError.unsupported("runner protocol, capabilities or compiled revision do not match")
+            let bridge = try await operations.replace(udid) { bridge in
+                let health = try await operations.health(bridge)
+                try Task.checkCancellation()
+                guard health.compatible else {
+                    throw LoupeError.unsupported("runner protocol, capabilities or compiled revision do not match")
+                }
+                if let app = descriptor?.app { try await operations.select(bridge, app) }
             }
-            if let app = descriptor?.app { try await operations.select(bridge, app) }
             // Preserve every legacy field, scoped to this device alone.
             var updated = descriptor ?? Descriptor(
                 udid: udid, port: bridge.port, token: bridge.token, startedAt: Date())

@@ -15,7 +15,7 @@ struct BridgeBusyTests {
             if urlCancellation { throw URLError(.cancelled) }
             throw CancellationError()
         }
-        operations.replace = { _ in
+        operations.replace = { _, _ in
             Issue.record("cancellation must not replace a runner")
             return bridge
         }
@@ -56,7 +56,7 @@ struct BridgeBusyTests {
             // Exercise the real transport deadline without a five-second test delay.
             return try await candidate.health(timeout: 0.05)
         }
-        operations.replace = { _ in
+        operations.replace = { _, _ in
             Issue.record("a health timeout must not replace a possibly busy runner")
             return bridge
         }

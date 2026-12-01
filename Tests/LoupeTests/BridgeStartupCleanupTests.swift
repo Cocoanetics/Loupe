@@ -26,7 +26,8 @@ struct BridgeStartupCleanupTests {
 
         do {
             _ = try await Bridge.start(
-                on: "phone", registry: registry, operations: operations, readinessTimeout: 0.001)
+                on: "phone", registry: registry, operations: operations, readinessTimeout: 0.001,
+                validate: { _ in })
             Issue.record("a failed readiness probe accepted a bridge")
         } catch LoupeError.timeout(let message) {
             #expect(message.contains("simulator bridge did not answer"))
@@ -39,8 +40,8 @@ struct BridgeStartupCleanupTests {
         #expect(!FileManager.default.fileExists(atPath: registry.appendingPathComponent("phone.json").path))
     }
 
-    @Test(arguments: [false, true])
-    func cancellationWaitsForCleanupEvenIfProbeReportsReady(_ reportsReady: Bool) async throws {
+    @Test(arguments: ["readiness-throws", "readiness-returns", "validation-throws", "validation-returns"])
+    func cancellationWaitsForCleanupDuringReadinessOrValidation(_ scenario: String) async throws {
         let registry = Self.registry()
         defer { try? FileManager.default.removeItem(at: registry) }
         let host = Bridge.DetachedHost(pid: 1001)
@@ -50,12 +51,15 @@ struct BridgeStartupCleanupTests {
         let cleanupOrFinish = StartupGate()
         let finishCleanup = StartupGate()
         let finished = Locked(false)
-        var operations = Self.operations(host: host, terminated: terminated)
-        operations.answers = { _, _ in
+        let probe: @Sendable () async throws -> Void = {
             await probeEntered.open()
             await finishProbe.wait()
-            if !reportsReady { try Task.checkCancellation() }
-            return reportsReady
+            if scenario.hasSuffix("throws") { try Task.checkCancellation() }
+        }
+        var operations = Self.operations(host: host, terminated: terminated)
+        operations.answers = { _, _ in
+            if scenario.hasPrefix("readiness") { try await probe() }
+            return true
         }
         operations.terminate = { host in
             terminated.withLock { $0.append(host) }
@@ -64,16 +68,14 @@ struct BridgeStartupCleanupTests {
         }
         let configured = operations
         let startup = Task {
-            let result: Result<Bridge, Error>
-            do {
-                result = .success(try await Bridge.start(
-                    on: "phone", registry: registry, operations: configured))
-            } catch {
-                result = .failure(error)
+            defer {
+                finished.value = true
+                Task { await cleanupOrFinish.open() }
             }
-            finished.value = true
-            await cleanupOrFinish.open()
-            return result
+            return try await Bridge.start(
+                on: "phone", registry: registry, operations: configured, validate: { _ in
+                    if scenario.hasPrefix("validation") { try await probe() }
+                })
         }
 
         await probeEntered.wait()
@@ -86,7 +88,7 @@ struct BridgeStartupCleanupTests {
         #expect(terminated.value.count == 1)
         #expect(terminated.value.first === host)
         await finishCleanup.open()
-        let result = await startup.value
+        let result = await startup.result
         switch result {
             case .failure(is CancellationError): break
             default: Issue.record("cancelled startup did not propagate CancellationError")
@@ -102,7 +104,8 @@ struct BridgeStartupCleanupTests {
         let terminated = Locked<[Bridge.DetachedHost]>([])
         let operations = Self.operations(host: host, terminated: terminated)
 
-        let bridge = try await Bridge.start(on: "phone", registry: registry, operations: operations)
+        let bridge = try await Bridge.start(
+            on: "phone", registry: registry, operations: operations, validate: { _ in })
 
         #expect(terminated.value.isEmpty)
         let saved = try Bridge.load("phone", registry: registry)
@@ -134,10 +137,12 @@ struct BridgeStartupCleanupTests {
 
         do {
             _ = try await Bridge.start(
-                on: "phone", registry: registry, operations: operations, readinessTimeout: 0.001)
+                on: "phone", registry: registry, operations: operations, readinessTimeout: 0.001,
+                validate: { _ in })
             Issue.record("first startup unexpectedly succeeded")
         } catch LoupeError.timeout { }
-        let bridge = try await Bridge.start(on: "phone", registry: registry, operations: operations)
+        let bridge = try await Bridge.start(
+            on: "phone", registry: registry, operations: operations, validate: { _ in })
 
         #expect(launches.value == 2)
         #expect(terminated.value.count == 1)
@@ -156,10 +161,125 @@ struct BridgeStartupCleanupTests {
         let operations = Self.operations(host: host, terminated: terminated)
 
         await #expect(throws: CocoaError.self) {
-            _ = try await Bridge.start(on: "phone", registry: registry, operations: operations)
+            _ = try await Bridge.start(
+                on: "phone", registry: registry, operations: operations, validate: { _ in })
         }
 
         #expect(terminated.value.isEmpty)
+    }
+}
+
+extension BridgeStartupCleanupTests {
+    @Test(arguments: ["protocol", "capability", "revision"], [false, true])
+    func incompatibleStartupStopsItsHostBeforeRetry(_ contract: String, _ remembered: Bool) async throws {
+        let registry = Self.registry()
+        defer { try? FileManager.default.removeItem(at: registry) }
+        if remembered { try Bridge.save(Self.descriptor("phone", app: "remembered.app"), registry: registry) }
+        try Bridge.save(Self.descriptor("tablet", app: "tablet.app"), registry: registry)
+        let phoneURL = registry.appendingPathComponent("phone.json")
+        let tabletURL = registry.appendingPathComponent("tablet.json")
+        let phoneBefore = try? Data(contentsOf: phoneURL)
+        let tabletBefore = try Data(contentsOf: tabletURL)
+        let first = Bridge.DetachedHost(pid: 1001)
+        let second = Bridge.DetachedHost(pid: 1002)
+        let otherHost = Bridge.DetachedHost(pid: 1003)
+        let terminated = Locked<[Bridge.DetachedHost]>([])
+        let startup = Self.operations(host: first, terminated: terminated)
+        var lifecycle = Self.lifecycle(registry: registry, startup: startup)
+        lifecycle.health = { bridge in
+            if bridge.token == "previous" { throw URLError(.cannotConnectToHost) }
+            #expect((try? Data(contentsOf: phoneURL)) == phoneBefore)
+            var health = Self.health()
+            if contract == "protocol" { health.protocolVersion = 0 }
+            if contract == "capability" { health.capabilities = [] }
+            if contract == "revision" { health.runnerRevision = "stale" }
+            return health
+        }
+        lifecycle.select = { _, _ in Issue.record("incompatible bridge selected the remembered app") }
+
+        await #expect(throws: LoupeError.self) {
+            _ = try await Bridge.compatibleLive(for: "phone", registry: registry, operations: lifecycle)
+        }
+
+        #expect(terminated.value.count == 1)
+        #expect(terminated.value.first === first)
+        #expect(!terminated.value.contains { $0 === otherHost })
+        #expect((try? Data(contentsOf: phoneURL)) == phoneBefore)
+        #expect(try Data(contentsOf: tabletURL) == tabletBefore)
+        var retry = Self.operations(host: second, terminated: terminated)
+        retry.launch = { _ in
+            #expect(terminated.value.count == 1)
+            #expect(terminated.value.first === first)
+            return second
+        }
+        let bridge = try await Bridge.compatibleLive(
+            for: "phone", registry: registry, operations: Self.lifecycle(registry: registry, startup: retry))
+        #expect(terminated.value.count == 1)
+        #expect(try Bridge.load("phone", registry: registry).token == bridge.token)
+        #expect(try Data(contentsOf: tabletURL) == tabletBefore)
+    }
+
+    @Test func selectionFailureStopsHostAndPreservesDescriptor() async throws {
+        let registry = Self.registry()
+        defer { try? FileManager.default.removeItem(at: registry) }
+        try Bridge.save(Self.descriptor("phone", app: "remembered.app"), registry: registry)
+        let descriptorURL = registry.appendingPathComponent("phone.json")
+        let before = try Data(contentsOf: descriptorURL)
+        let host = Bridge.DetachedHost(pid: 1001)
+        let terminated = Locked<[Bridge.DetachedHost]>([])
+        let startup = Self.operations(host: host, terminated: terminated)
+        var lifecycle = Self.lifecycle(registry: registry, startup: startup)
+        let selections = Locked(0)
+        lifecycle.select = { bridge, app in
+            #expect(bridge.token != "previous")
+            #expect(app == "remembered.app")
+            #expect(try Data(contentsOf: descriptorURL) == before)
+            selections.withLock { $0 += 1 }
+            throw LoupeError.failed("selection failed")
+        }
+
+        await #expect(throws: LoupeError.self) {
+            _ = try await Bridge.compatibleLive(for: "phone", registry: registry, operations: lifecycle)
+        }
+
+        #expect(selections.value == 1)
+        #expect(terminated.value.count == 1)
+        #expect(terminated.value.first === host)
+        #expect(try Data(contentsOf: descriptorURL) == before)
+    }
+
+    @Test func compatibleStartupSavesOnlyAfterHealthAndSelection() async throws {
+        let registry = Self.registry()
+        defer { try? FileManager.default.removeItem(at: registry) }
+        try Bridge.save(Self.descriptor("phone", app: "remembered.app"), registry: registry)
+        let descriptorURL = registry.appendingPathComponent("phone.json")
+        let before = try Data(contentsOf: descriptorURL)
+        let host = Bridge.DetachedHost(pid: 1001)
+        let terminated = Locked<[Bridge.DetachedHost]>([])
+        let startup = Self.operations(host: host, terminated: terminated)
+        var lifecycle = Self.lifecycle(registry: registry, startup: startup)
+        let validated = Locked<[String]>([])
+        lifecycle.health = { bridge in
+            if bridge.token == "previous" { throw URLError(.cannotConnectToHost) }
+            #expect(try Data(contentsOf: descriptorURL) == before)
+            validated.withLock { $0.append("health") }
+            return Self.health()
+        }
+        lifecycle.select = { _, app in
+            #expect(app == "remembered.app")
+            let persisted = try Data(contentsOf: descriptorURL)
+            #expect(persisted == before)
+            validated.withLock { $0.append("selection") }
+        }
+
+        let bridge = try await Bridge.compatibleLive(for: "phone", registry: registry, operations: lifecycle)
+
+        #expect(validated.value == ["health", "selection"])
+        #expect(terminated.value.isEmpty)
+        let saved = try Bridge.load("phone", registry: registry)
+        #expect(saved.token == bridge.token)
+        #expect(saved.runnerRevision == Bridge.runnerRevision)
+        #expect(saved.app == "remembered.app")
     }
 
     private static func registry() -> URL {
@@ -179,6 +299,26 @@ struct BridgeStartupCleanupTests {
         operations.terminate = { host in terminated.withLock { $0.append(host) } }
         operations.answers = { _, _ in true }
         return operations
+    }
+
+    private static func lifecycle(
+        registry: URL, startup: Bridge.StartupOperations
+    ) -> Bridge.LifecycleOperations {
+        var lifecycle = Bridge.LifecycleOperations()
+        lifecycle.replace = { udid, validate in
+            try await Bridge.start(on: udid, registry: registry, operations: startup, validate: validate)
+        }
+        lifecycle.health = { bridge in
+            if bridge.token == "previous" { throw URLError(.cannotConnectToHost) }
+            return Self.health()
+        }
+        lifecycle.select = { _, _ in }
+        return lifecycle
+    }
+
+    private static func health() -> Bridge.Health {
+        .init(bundleID: "", protocolVersion: Bridge.protocolVersion,
+              capabilities: Array(Bridge.requiredCapabilities), runnerRevision: Bridge.runnerRevision)
     }
 }
 

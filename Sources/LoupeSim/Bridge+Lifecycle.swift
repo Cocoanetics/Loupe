@@ -152,7 +152,12 @@ extension Bridge {
 
     static func start(
         on udid: String, registry: URL = root, operations: StartupOperations = StartupOperations(),
-        readinessTimeout: TimeInterval = 120
+        readinessTimeout: TimeInterval = 120,
+        validate: (Bridge) async throws -> Void = { bridge in
+            guard try await bridge.health().compatible else {
+                throw LoupeError.unsupported("runner protocol, capabilities or compiled revision do not match")
+            }
+        }
     ) async throws -> Bridge {
         // Survives the restart, so a reconnect does not lose which app is being
         // driven.
@@ -189,8 +194,18 @@ extension Bridge {
             throw startupTimeout(port: port, seconds: readinessTimeout)
         }
 
-        // Readiness transfers ownership to the shared bridge. A registry write
-        // failure must not tear down an established session.
+        do {
+            // An answering runner is not established until its contract and any
+            // remembered app selection are validated by the caller.
+            try await validate(bridge)
+            try Task.checkCancellation()
+        } catch {
+            await operations.terminate(host)
+            throw error
+        }
+
+        // Successful validation transfers ownership to the shared bridge. A
+        // registry write failure must not tear down an established session.
         var descriptor = (try? load(udid, registry: registry)) ?? Descriptor(
             udid: udid, port: port, token: token, startedAt: Date(), app: previousApp)
         descriptor.port = port

@@ -42,7 +42,7 @@ struct BridgeCompatibilityTests {
                 candidate.session = bridge.session
                 return try await candidate.health()
             }
-            operations.replace = { _ in
+            operations.replace = { _, _ in
                 Issue.record("compatible runner replaced")
                 return bridge
             }
@@ -86,9 +86,11 @@ struct BridgeCompatibilityTests {
                     candidate.session = Self.session()
                     return try await candidate.health()
                 }
-                operations.replace = { udid in
+                operations.replace = { udid, validate in
                     replaced.append(udid)
-                    return Self.bridge(port: 1002)
+                    let replacement = Self.bridge(port: 1002)
+                    try await validate(replacement)
+                    return replacement
                 }
                 let bridge = try await Bridge.compatibleLive(
                     for: "phone", cached: memory ? Self.bridge(port: 1001) : nil,
@@ -112,7 +114,11 @@ struct BridgeCompatibilityTests {
         let before = try Data(contentsOf: registry.appendingPathComponent("phone.json"))
         var operations = Bridge.LifecycleOperations()
         operations.health = { _ in Bridge.Health(bundleID: "", protocolVersion: nil) }
-        operations.replace = { _ in Self.bridge(port: 1002) }
+        operations.replace = { _, validate in
+            let replacement = Self.bridge(port: 1002)
+            try await validate(replacement)
+            return replacement
+        }
         do {
             _ = try await Bridge.compatibleLive(for: "phone", registry: registry, operations: operations)
             Issue.record("incompatible replacement accepted")
@@ -154,7 +160,7 @@ struct BridgeCompatibilityTests {
             candidate.session = Self.session()
             return try await candidate.health()
         }
-        operations.replace = { _ in
+        operations.replace = { _, _ in
             Issue.record("healthy persisted runner must not be replaced")
             return Self.bridge(port: 1003)
         }
@@ -166,6 +172,41 @@ struct BridgeCompatibilityTests {
         #expect(requests.value == ["cached", "persisted"])
         #expect(try Data(contentsOf: phoneURL) == phoneBefore)
         #expect(try Data(contentsOf: tabletURL) == tabletBefore)
+    }
+}
+
+extension BridgeCompatibilityTests {
+    @Test func selectionFailurePreservesReusableBridge() async throws {
+        let registry = try Self.registry()
+        defer { try? FileManager.default.removeItem(at: registry) }
+        var descriptor = Self.descriptor("phone", app: "remembered.app")
+        descriptor.runnerRevision = Bridge.runnerRevision
+        try Bridge.save(descriptor, registry: registry)
+        let descriptorURL = registry.appendingPathComponent("phone.json")
+        let before = try Data(contentsOf: descriptorURL)
+        let bridge = Self.bridge(port: descriptor.port)
+        var selections: [String] = []
+        var operations = Bridge.LifecycleOperations()
+        operations.health = { _ in Self.health() }
+        operations.replace = { _, _ in
+            Issue.record("a selection failure must not replace a healthy shared runner")
+            return bridge
+        }
+        operations.select = { _, app in
+            selections.append(app)
+            throw URLError(.cannotConnectToHost)
+        }
+
+        do {
+            _ = try await Bridge.compatibleLive(
+                for: "phone", cached: bridge, registry: registry, operations: operations)
+            Issue.record("failed selection unexpectedly succeeded")
+        } catch let error as URLError {
+            #expect(error.code == .cannotConnectToHost)
+        }
+
+        #expect(selections == ["remembered.app"])
+        #expect(try Data(contentsOf: descriptorURL) == before)
     }
 
     @Test func compiledProductRevisionIsRequired() throws {
