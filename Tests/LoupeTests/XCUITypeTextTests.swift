@@ -2,14 +2,16 @@ import Foundation
 import LoupeCore
 import Testing
 
+@testable import LoupeKit
 @testable import LoupeXCUI
 
 @Suite struct XCUITypeTextTests {
     private let target = Target(surface: .mac, locator: "fixture", windowTitle: "Credentials")
 
     private func run(
-        _ driver: TextEntryDriver, secureQuery: Bool = false
+        _ driver: TextEntryDriver, secureQuery: Bool = false, on suppliedTarget: Target? = nil
     ) async -> ScriptRunner.Outcome {
+        let target = suppliedTarget ?? self.target
         var runner = ScriptRunner(defaultTarget: target)
         runner.driverFactory = { resolved, _ in
             #expect(resolved == target)
@@ -65,7 +67,7 @@ import Testing
             Issue.record("expected typing to pass, got \(outcome.result)")
             return
         }
-        #expect(await driver.events == ["describe", "press w0/f1", "describe", "type"])
+        #expect(await driver.events == ["describe", "press w0/f1", "describe", "verify w0/f1", "type"])
         #expect(await driver.fields.map(\.value) == ["metadata", "seedsynthetic-canary"])
     }
 
@@ -77,7 +79,7 @@ import Testing
             Issue.record("expected typing to pass, got \(outcome.result)")
             return
         }
-        #expect(await driver.events == ["describe", "describe", "type"])
+        #expect(await driver.events == ["describe", "describe", "verify w0/f1", "type"])
         #expect(await driver.fields.map(\.value) == ["metadata", "seedsynthetic-canary"])
     }
 
@@ -99,8 +101,24 @@ import Testing
             return
         }
         #expect(message.contains("fixture typing failed"))
-        #expect(await driver.events == ["describe", "describe", "type"])
+        #expect(await driver.events == ["describe", "describe", "verify w0/f1", "type"])
         #expect(await driver.fields.map(\.value) == ["metadata", "seed"])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func focusChangeBeforeDeliveryRefusesAllText(_ secure: Bool, _ live: Bool) async throws {
+        let driver = TextEntryDriver(secure: secure, behavior: .focusChangesBeforeTyping, wireTransport: live)
+        let name = "typing-\(UUID().uuidString)"
+        var target = self.target
+        if live {
+            try LiveSession.save(.init(name: name, target: target.description, port: 1,
+                                       token: "unused", pid: ProcessInfo.processInfo.processIdentifier))
+            target = Target(surface: .live, locator: name)
+        }
+        defer { if live { LiveSession.remove(name) } }
+        expectFocusFailure(await run(driver, secureQuery: secure, on: target))
+        await expectUnchanged(driver)
+        #expect(await driver.events == ["describe", "describe", "verify w0/f1"])
     }
 }
 
@@ -110,17 +128,20 @@ private actor TextEntryDriver: UIDriver {
     enum Behavior: Sendable {
         case pressFails, pressDoesNothing, acquiresFocus, alreadyFocused
         case focusLost, describeFails, replacesTarget, typingFails
+        case focusChangesBeforeTyping
     }
 
     nonisolated let targetDescription = "mac:fixture#Credentials"
     private(set) var fields: [UINode]
     private(set) var events: [String] = []
     private let behavior: Behavior
+    private let wireTransport: Bool
     private var describes = 0
 
-    init(secure: Bool, behavior: Behavior) {
+    init(secure: Bool, behavior: Behavior, wireTransport: Bool = false) {
         self.behavior = behavior
-        let focused = [Behavior.alreadyFocused, .focusLost, .typingFails].contains(behavior)
+        self.wireTransport = wireTransport
+        let focused = [Behavior.alreadyFocused, .focusLost, .typingFails, .focusChangesBeforeTyping].contains(behavior)
         fields = [
             UINode(id: "w0/f0", role: "textfield", rawRole: "AXTextField",
                    value: "metadata", identifier: "first-field-id", focused: !focused),
@@ -156,8 +177,12 @@ private actor TextEntryDriver: UIDriver {
         return fields
     }
 
-    func perform(_ action: UIAction) throws -> ActionResult {
-        switch action {
+    func perform(_ received: UIAction) throws -> ActionResult {
+        if behavior == .focusChangesBeforeTyping {
+            fields[0].focused = true
+            fields[1].focused = false
+        }
+        switch try deliveredAction(received) {
             case .press(let id):
                 events.append("press \(id)")
                 if behavior == .pressFails {
@@ -167,12 +192,15 @@ private actor TextEntryDriver: UIDriver {
                     fields[0].focused = false
                     fields[1].focused = true
                 }
-            case .type(let text):
-                events.append("type")
-                if behavior == .typingFails { throw LoupeError.failed("fixture typing failed") }
-                if let index = fields.firstIndex(where: \.focused) {
-                    fields[index].value = (fields[index].value ?? "") + text
+            case .typeInto(let id, let text):
+                events.append("verify \(id)")
+                guard fields.first(where: { $0.id == id })?.focused == true else {
+                    throw LoupeError.failed("keyboard focus moved before delivery — press Tab to the intended field")
                 }
+                try type(text)
+            case .type(let text):
+                // Untargeted typing still succeeds on the wrong focused field.
+                try type(text)
             case .setValue(let id, let value):
                 events.append("setValue")
                 if let index = fields.firstIndex(where: { $0.id == id }) { fields[index].value = value }
@@ -180,5 +208,21 @@ private actor TextEntryDriver: UIDriver {
                 throw LoupeError.unsupported("unexpected action")
         }
         return ActionResult(message: "fixture action succeeded")
+    }
+
+    private func deliveredAction(_ action: UIAction) throws -> UIAction {
+        // Exercise the real live-session codec rather than silently accepting a
+        // target that would disappear between the client's and server's actions.
+        guard wireTransport else { return action }
+        let data = try JSONEncoder().encode(LiveSession.ActionWire(action))
+        return try #require(JSONDecoder().decode(LiveSession.ActionWire.self, from: data).action)
+    }
+
+    private func type(_ text: String) throws {
+        events.append("type")
+        if behavior == .typingFails { throw LoupeError.failed("fixture typing failed") }
+        if let index = fields.firstIndex(where: \.focused) {
+            fields[index].value = (fields[index].value ?? "") + text
+        }
     }
 }

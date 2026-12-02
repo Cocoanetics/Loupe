@@ -22,7 +22,7 @@ extension ElementBox {
             try await verifyKeyboardFocus(on: node)
             // AXValue writes can bypass SwiftUI bindings. A typing failure must
             // stay a failure, even when setting the displayed value would work.
-            return try await run(.type(text))
+            return try await run(.typeInto(node: node.id, text: text))
         }
         if !node.focused {
             // Focus by pressing. Plenty of text fields do not advertise AXPress,

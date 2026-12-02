@@ -33,6 +33,8 @@ extension WebDriver {
                 return try await click(x: x, y: y, in: space, viaCursor: viaCursor)
             case .type(let text):
                 return try await runAction(WebScripts.type(text: text))
+            case .typeInto:
+                throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
             case .key(let combo):
                 return try await sendKey(combo)
             case .scrollTo(let node):
@@ -72,7 +74,7 @@ extension WebDriver {
                     "terminating '\(what)' — call shutdown() to close this web view, or use a mac: target "
                         + "to quit an application.")
 
-            case .press, .setValue, .click, .type, .key, .scrollTo, .scroll:
+            case .press, .setValue, .click, .type, .typeInto, .key, .scrollTo, .scroll:
                 throw LoupeError.failed("internal: \(action) should have been handled by dispatch(_:)")
         }
     }

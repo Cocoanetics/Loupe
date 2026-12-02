@@ -34,6 +34,9 @@ extension SimDriver {
                 }
                 return result
 
+            case .typeInto:
+                throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
+
             case .evaluate:
                 throw LoupeError.unsupported(
                     "evaluate runs JavaScript and only means something on a `web:` target. On a "

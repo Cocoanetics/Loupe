@@ -32,17 +32,16 @@ extension UIAction {
     private static func nodeStep(kind: String, argument: String, raw: String) throws -> UIAction? {
         switch kind {
             case "press": return .press(node: argument)
-            case "set":
+            case "set", "typeinto":
                 // Split on the FIRST '=' only: values legitimately contain more.
                 guard let equals = argument.firstIndex(of: "=") else {
                     throw LoupeError.failed("step '\(raw)' needs field=value")
                 }
                 // The selector is not expanded — an element's label can genuinely be
                 // something like "$3.94".
-                return .setValue(
-                    node: String(argument[argument.startIndex..<equals]),
-                    value: try EnvironmentInterpolation.expand(
-                        String(argument[argument.index(after: equals)...])))
+                let node = String(argument[argument.startIndex..<equals])
+                let value = try EnvironmentInterpolation.expand(String(argument[argument.index(after: equals)...]))
+                return kind == "typeinto" ? .typeInto(node: node, text: value) : .setValue(node: node, value: value)
             case "scrollto", "reveal": return .scrollTo(node: argument)
             default: return nil
         }
@@ -177,6 +176,7 @@ extension UIAction {
             case .click(let x, let y, let space, let viaCursor):
                 return "\(viaCursor ? "cursorclick" : "click"):\(space.stepPrefix)\(x),\(y)"
             case .type(let text): return "type:\(text)"
+            case .typeInto(let node, let text): return "typeinto:\(node)=\(text)"
             case .key(let key): return "key:\(key)"
             case .scroll(let dx, let dy, let node):
                 return "scroll:\(dx),\(dy)" + (node.map { "@\($0)" } ?? "")

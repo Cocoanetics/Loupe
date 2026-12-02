@@ -7,6 +7,28 @@ import Testing
 @Suite("Live sessions")
 struct LiveSessionTests {
 
+    @Test func targetedTypingRetainsFocusRequirementOnTheWire() throws {
+        let action = UIAction.typeInto(node: "w1/g0/f2", text: "synthetic=canary")
+        let wire = LiveSession.ActionWire(action)
+        #expect(wire.kind == "typeInto", "older servers must reject this kind rather than type without a target")
+        let data = try JSONEncoder().encode(wire)
+        let decoded = try JSONDecoder().decode(LiveSession.ActionWire.self, from: data)
+        guard case .typeInto(let node, let text) = decoded.action else {
+            Issue.record("targeted typing was lost on the wire")
+            return
+        }
+        #expect(node == "w1/g0/f2")
+        #expect(text == "synthetic=canary")
+        let parsed = try UIAction.parse(step: action.step)
+        #expect(parsed.step == action.step)
+        // An incomplete request cannot degrade into ordinary typing either.
+        for missing in ["node", "text"] {
+            var incomplete = wire
+            if missing == "node" { incomplete.node = nil } else { incomplete.text = nil }
+            #expect(incomplete.action == nil)
+        }
+    }
+
     @Test("@name parses as a live target and round-trips")
     func parsing() throws {
         let target = try Target.parse("@portal")

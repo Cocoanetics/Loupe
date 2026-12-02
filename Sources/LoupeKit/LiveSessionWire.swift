@@ -206,6 +206,12 @@ extension LiveSession {
                     kind = "setValue"
                     node = target
                     text = value
+                case .typeInto(let target, let value):
+                    // A distinct kind makes older servers fail closed instead
+                    // of ignoring the expected focus and typing elsewhere.
+                    kind = "typeInto"
+                    node = target
+                    text = value
                 case .click(let pointX, let pointY, let space, let viaCursor):
                     kind = viaCursor ? "cursorclick" : "click"
                     x = pointX
@@ -260,6 +266,9 @@ extension LiveSession {
                 case "setValue":
                     guard let node, let text else { return nil }
                     return .setValue(node: node, value: text)
+                case "typeInto":
+                    guard let node, let text else { return nil }
+                    return .typeInto(node: node, text: text)
                 case "click", "cursorclick":
                     guard let x, let y else { return nil }
                     return .click(

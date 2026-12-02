@@ -172,6 +172,9 @@ public enum UIAction: Sendable {
     case click(x: Double, y: Double, space: CoordinateSpace, viaCursor: Bool)
     /// Type into whatever currently has focus.
     case type(String)
+    /// macOS: type only while the previously described element has native
+    /// keyboard focus. Drivers must reject this rather than drop the target.
+    case typeInto(node: String, text: String)
     /// A named key: `return`, `tab`, `escape`, `delete`, `up`, `down`, `left`,
     /// `right`, `space`, or `cmd+s`-style combinations.
     case key(String)
