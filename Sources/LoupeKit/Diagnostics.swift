@@ -45,8 +45,10 @@ public enum Diagnostics {
         /// The grant this check needs, when that is what is missing. Here so a
         /// caller can act on it rather than parse the remedy prose.
         public var grant: Grant?
-        /// Shown whether or not the check passed: something true either way
-        /// that the user would otherwise only learn from a surprise.
+        /// Extra guidance. `render` prints it, and the remedy, only when the
+        /// check did not pass — a warning drawn as a cross included — so a
+        /// green line stays one line. The value stays on the check, and JSON
+        /// still carries it.
         public var note: String?
 
         public init(
@@ -151,7 +153,9 @@ public enum Diagnostics {
             lines.append(surface.name)
             for check in surface.checks {
                 lines.append("\(check.ok ? "✓" : "✗") \(check.name)")
-                if !check.ok, let remedy = check.remedy { lines.append("    → \(remedy)") }
+                // Passing is one line. The note is still on the value for JSON.
+                guard !check.ok else { continue }
+                if let remedy = check.remedy { lines.append("    → \(remedy)") }
                 if let note = check.note { lines.append("    · \(note)") }
             }
         }

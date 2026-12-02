@@ -193,21 +193,34 @@ struct PrivacyAttributionTests {
         #expect(note.contains("does not block"))
     }
 
-    /// A note is information that is true either way, so it shows on a passing
-    /// check too — that is what turns the monthly alert from a surprise into
-    /// something `doctor` already said.
-    @Test("a note renders on a passing check; a remedy only on a failing one")
-    func notesRenderEvenWhenOK() {
-        let lines = Diagnostics.render([
+    /// A green check is one line. The note stays on the value for JSON, and
+    /// comes back into the prose only when the check did not pass — a warning
+    /// drawn as a cross included.
+    @Test("a passing check is one line; a failure keeps its note and remedy")
+    func passingCheckIsOneLine() throws {
+        let check = Diagnostics.Check(
+            name: "Screen Recording", ok: true, remedy: "grant it",
+            grant: .screenRecording, note: "charged to Terminal")
+        #expect(Diagnostics.render([
+            Diagnostics.Surface(name: "Mac apps", checks: [check])
+        ]) == ["Mac apps", "✓ Screen Recording"])
+        let decoded = try JSONDecoder().decode(
+            Diagnostics.Check.self, from: try JSONEncoder().encode(check))
+        #expect(decoded.note == "charged to Terminal")
+
+        let failing = Diagnostics.render([
             Diagnostics.Surface(
                 name: "Mac apps",
                 checks: [
                     Diagnostics.Check(
-                        name: "Screen Recording", ok: true, remedy: "grant it",
-                        grant: .screenRecording, note: "charged to Terminal")
+                        name: "Screen Recording", ok: false, warningOnly: true,
+                        remedy: "grant it", grant: .screenRecording,
+                        note: "charged to Terminal")
                 ])
         ])
-        #expect(lines == ["Mac apps", "✓ Screen Recording", "    · charged to Terminal"])
+        #expect(failing == [
+            "Mac apps", "✗ Screen Recording", "    → grant it", "    · charged to Terminal"
+        ])
     }
 
     /// `LoupeHost` decodes a hosted doctor's JSON; an older host sends neither
