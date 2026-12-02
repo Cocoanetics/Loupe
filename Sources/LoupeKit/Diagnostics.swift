@@ -135,7 +135,8 @@ public enum Diagnostics {
     @MainActor
     public static func run() async -> Report {
         let client = PrivacyAttribution.current
-        let surfaces = [webSurface(), macSurface(client), simulatorSurface()]
+        let osMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        let surfaces = [webSurface(), macSurface(client, osMajor: osMajor), simulatorSurface()]
         return Report(
             surfaces: surfaces, lines: render(surfaces),
             allGood: surfaces.allSatisfy(\.ok), requested: nil, attributedTo: client)
@@ -171,7 +172,7 @@ public enum Diagnostics {
     }
 
     @MainActor
-    private static func macSurface(_ client: PrivacyAttribution.Client) -> Surface {
+    private static func macSurface(_ client: PrivacyAttribution.Client, osMajor: Int) -> Surface {
         let locked =
             ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"]
                 as? Int) == 1
@@ -181,10 +182,7 @@ public enum Diagnostics {
                 Check(
                     name: "Accessibility (read the element tree, press buttons)",
                     ok: isGranted(.accessibility),
-                    remedy: "System Settings → Privacy & Security → Accessibility → add "
-                        + "\(client.settingsEntry). Grants bind to the code signature, so an unsigned "
-                        + "binary loses this on every rebuild. `loupe doctor --request` asks the "
-                        + "system for it.",
+                    remedy: accessibilityRemedy(client, osMajor: osMajor),
                     grant: .accessibility),
                 Check(
                     name: "screen is unlocked", ok: !locked, warningOnly: true,
@@ -200,9 +198,26 @@ public enum Diagnostics {
             ])
     }
 
+    /// The Privacy & Security row for `kTCCServiceAccessibility`. macOS 27
+    /// renamed it; the service underneath did not change. Callers pass the
+    /// major version so a test is not tied to the machine it runs on.
+    static func accessibilityPaneName(osMajor: Int) -> String {
+        osMajor >= 27 ? "Device Control and Data Access" : "Accessibility"
+    }
+
+    static func accessibilityRemedy(_ client: PrivacyAttribution.Client, osMajor: Int) -> String {
+        let pane = accessibilityPaneName(osMajor: osMajor)
+        let link = Grant.accessibility.settingsURL
+        return "System Settings → Privacy & Security → \(pane) → add "
+            + "\(client.settingsEntry) (\(link)). Grants bind to the code signature, so an unsigned "
+            + "binary loses this on every rebuild. `loupe doctor --request` asks the "
+            + "system for it."
+    }
+
     static func screenRecordingRemedy(_ client: PrivacyAttribution.Client) -> String {
-        "System Settings → Privacy & Security → Screen & System Audio Recording → enable "
-            + "\(client.settingsEntry), then restart it. `loupe doctor --request` asks the system "
+        let link = Grant.screenRecording.settingsURL
+        return "System Settings → Privacy & Security → Screen & System Audio Recording → enable "
+            + "\(client.settingsEntry) (\(link)), then restart it. `loupe doctor --request` asks the system "
             + "for it; the grant only reaches a process that starts after it."
     }
 

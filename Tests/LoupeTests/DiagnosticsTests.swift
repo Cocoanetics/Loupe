@@ -60,6 +60,34 @@ struct DiagnosticsTests {
         }
     }
 
+    /// macOS 27 renamed the Accessibility row. The label is a function of the
+    /// major version so this does not depend on the OS running the suite.
+    /// Screen Recording's row keeps its name. Both remedies carry the deep link.
+    @Test("the Accessibility row follows the OS; Screen Recording does not")
+    func accessibilityPaneFollowsOSMajor() {
+        #expect(Diagnostics.accessibilityPaneName(osMajor: 26) == "Accessibility")
+        #expect(Diagnostics.accessibilityPaneName(osMajor: 27) == "Device Control and Data Access")
+        #expect(Diagnostics.accessibilityPaneName(osMajor: 28) == "Device Control and Data Access")
+
+        let client = PrivacyAttribution.Client(
+            name: "Terminal", path: "/System/Applications/Utilities/Terminal.app", isSelf: false)
+        let before = Diagnostics.accessibilityRemedy(client, osMajor: 26)
+        #expect(before.contains("→ Accessibility →"))
+        #expect(!before.contains("Device Control and Data Access"))
+        #expect(before.contains(Diagnostics.Grant.accessibility.settingsURL))
+        #expect(before.contains("Terminal (/System/Applications"))
+
+        let renamed = Diagnostics.accessibilityRemedy(client, osMajor: 27)
+        #expect(renamed.contains("→ Device Control and Data Access →"))
+        #expect(renamed.contains(Diagnostics.Grant.accessibility.settingsURL))
+
+        let recording = Diagnostics.screenRecordingRemedy(client)
+        #expect(recording.contains("Screen & System Audio Recording"))
+        #expect(!recording.contains("Device Control and Data Access"))
+        #expect(recording.contains(Diagnostics.Grant.screenRecording.settingsURL))
+        #expect(recording.contains("Terminal (/System/Applications"))
+    }
+
     /// The MCP tool parses its argument as a raw value, so these names are API.
     @Test("grant names round-trip", arguments: Diagnostics.Grant.allCases)
     func grantNamesRoundTrip(_ grant: Diagnostics.Grant) {
