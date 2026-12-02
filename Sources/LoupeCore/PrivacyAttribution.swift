@@ -29,9 +29,11 @@ public enum PrivacyAttribution {
         /// True when this process is the client. A gui-domain LaunchAgent with
         /// no app ancestor still is. An SSH login is not.
         public var isSelf: Bool
-        /// True when an ancestor's last path component is `sshd` or
-        /// `sshd-session`. The grant follows that login.
-        public var isSSHLogin: Bool
+
+        /// True when `path` is an `sshd` or `sshd-session` executable. `attribute`
+        /// sets that only for an ancestor, so the flag stays a pure function of
+        /// the client a report already encodes — older JSON has no extra key.
+        public var isSSHLogin: Bool { PrivacyAttribution.isSSHDaemon(path) }
 
         /// Who to turn on in System Settings, named the way the pane lists it.
         /// An SSH login has no such row; the remedy says what does work.
@@ -40,32 +42,10 @@ public enum PrivacyAttribution {
             return isSelf ? path : "\(name) (\(path))"
         }
 
-        public init(name: String, path: String, isSelf: Bool, isSSHLogin: Bool = false) {
+        public init(name: String, path: String, isSelf: Bool) {
             self.name = name
             self.path = path
             self.isSelf = isSelf
-            self.isSSHLogin = isSSHLogin
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case name, path, isSelf, isSSHLogin
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            name = try container.decode(String.self, forKey: .name)
-            path = try container.decode(String.self, forKey: .path)
-            isSelf = try container.decode(Bool.self, forKey: .isSelf)
-            // Older hosts wrote the client before SSH logins were distinguished.
-            isSSHLogin = try container.decodeIfPresent(Bool.self, forKey: .isSSHLogin) ?? false
-        }
-
-        public func encode(to encoder: Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(name, forKey: .name)
-            try container.encode(path, forKey: .path)
-            try container.encode(isSelf, forKey: .isSelf)
-            try container.encode(isSSHLogin, forKey: .isSSHLogin)
         }
     }
 
@@ -80,7 +60,7 @@ public enum PrivacyAttribution {
     /// bundle wins, and with none the process is its own client.
     static func attribute(chain: [String]) -> Client {
         if let ssh = chain.dropFirst().first(where: isSSHDaemon) {
-            return Client(name: "SSH login", path: ssh, isSelf: false, isSSHLogin: true)
+            return Client(name: "SSH login", path: ssh, isSelf: false)
         }
         for path in chain {
             if let bundle = appBundle(containing: path) {

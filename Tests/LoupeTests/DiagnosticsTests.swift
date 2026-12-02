@@ -317,8 +317,8 @@ struct PrivacyAttributionTests {
         #expect(report.surfaces.first?.checks.first?.note == nil)
     }
 
-    /// The client gained `isSSHLogin` later. A report that names a client
-    /// without that key is the current host's JSON, and it still decodes.
+    /// `attributedTo` is the client a host already wrote: name, path, isSelf.
+    /// A Terminal path is not an SSH login, and the key is not required.
     @Test("a client written before SSH logins were distinguished still decodes")
     func olderClientDecodes() throws {
         let json = #"""
