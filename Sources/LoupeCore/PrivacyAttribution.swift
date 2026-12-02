@@ -36,10 +36,18 @@ public enum PrivacyAttribution {
         public var isSSHLogin: Bool { PrivacyAttribution.isSSHDaemon(path) }
 
         /// Who to turn on in System Settings, named the way the pane lists it.
-        /// An SSH login has no such row; the remedy says what does work.
-        public var settingsEntry: String {
-            if isSSHLogin { return "the SSH login" }
-            return isSelf ? path : "\(name) (\(path))"
+        ///
+        /// An SSH login has no such row. This still names the responsible
+        /// process, and it is not something to paste into "enable …".
+        /// Remedies use ``sshGrantGuidance`` for that case.
+        public var settingsEntry: String { isSelf ? path : "\(name) (\(path))" }
+
+        /// What works when this process is an SSH login. Nil for every other
+        /// client, which does have a Settings row.
+        public var sshGrantGuidance: String? {
+            guard isSSHLogin else { return nil }
+            return "The grant follows the SSH login, not this binary. "
+                + "A LaunchAgent in the GUI session, or a granted host app, is what works."
         }
 
         public init(name: String, path: String, isSelf: Bool) {

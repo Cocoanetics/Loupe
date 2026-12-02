@@ -208,9 +208,8 @@ public enum Diagnostics {
     static func accessibilityRemedy(_ client: PrivacyAttribution.Client, osMajor: Int) -> String {
         let pane = accessibilityPaneName(osMajor: osMajor)
         let link = Grant.accessibility.settingsURL
-        if client.isSSHLogin {
-            return sshGrantGuidance()
-                + " System Settings → Privacy & Security → \(pane) (\(link))."
+        if let guidance = client.sshGrantGuidance {
+            return guidance + " System Settings → Privacy & Security → \(pane) (\(link))."
         }
         return "System Settings → Privacy & Security → \(pane) → add "
             + "\(client.settingsEntry) (\(link)). Grants bind to the code signature, so an unsigned "
@@ -220,21 +219,14 @@ public enum Diagnostics {
 
     static func screenRecordingRemedy(_ client: PrivacyAttribution.Client) -> String {
         let link = Grant.screenRecording.settingsURL
-        if client.isSSHLogin {
-            return sshGrantGuidance()
+        if let guidance = client.sshGrantGuidance {
+            return guidance
                 + " System Settings → Privacy & Security → Screen & System Audio Recording (\(link)). "
                 + "The grant only reaches a process that starts after it."
         }
         return "System Settings → Privacy & Security → Screen & System Audio Recording → enable "
             + "\(client.settingsEntry) (\(link)), then restart it. `loupe doctor --request` asks the system "
             + "for it; the grant only reaches a process that starts after it."
-    }
-
-    /// The remedy and the note both show when the checks fail, and a caller
-    /// may read only one of them. Neither names a binary to grant.
-    private static func sshGrantGuidance() -> String {
-        "The grant follows the SSH login, not this binary. "
-            + "A LaunchAgent in the GUI session, or a granted host app, is what works."
     }
 
     /// The part `CGPreflightScreenCaptureAccess()` cannot see.
@@ -249,7 +241,7 @@ public enum Diagnostics {
     /// to choose the window. The note says so when the check failed. A passing
     /// line stays one line.
     static func screenRecordingNote(_ client: PrivacyAttribution.Client) -> String {
-        if client.isSSHLogin { return sshGrantGuidance() }
+        if let guidance = client.sshGrantGuidance { return guidance }
         return "macOS charges this grant to \(client.settingsEntry)"
             + (client.isSelf ? "" : ", the app this process runs under — not to loupe itself")
             + ". ScreenCaptureKit also shows its own reminder for that client on its first "

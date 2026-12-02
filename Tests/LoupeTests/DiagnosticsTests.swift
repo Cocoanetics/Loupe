@@ -3,6 +3,7 @@ import Testing
 
 @testable import LoupeCore
 @testable import LoupeKit
+@testable import LoupeMac
 
 @Suite("Doctor reports something a caller can act on")
 struct DiagnosticsTests {
@@ -180,7 +181,9 @@ struct PrivacyAttributionTests {
         #expect(client.path != "/opt/homebrew/bin/loupe")
         #expect(!client.isSelf)
         #expect(client.isSSHLogin)
-        #expect(client.settingsEntry == "the SSH login")
+        #expect(client.settingsEntry == "SSH login (\(ssh))")
+        #expect(client.sshGrantGuidance?.contains("LaunchAgent") == true)
+        #expect(client.sshGrantGuidance?.contains("granted host app") == true)
         let decoded = try JSONDecoder().decode(
             PrivacyAttribution.Client.self, from: try JSONEncoder().encode(client))
         #expect(decoded == client)
@@ -201,6 +204,23 @@ struct PrivacyAttributionTests {
         #expect(access.contains("Device Control and Data Access"))
         #expect(access.contains(Diagnostics.Grant.accessibility.settingsURL))
         #expect(!access.contains("→ add "))
+
+        let capture = WindowCapture.screenRecordingRemedy(for: client)
+        #expect(capture.hasPrefix(client.sshGrantGuidance ?? ""))
+        #expect(capture.contains("LaunchAgent"))
+        #expect(capture.contains("granted host app"))
+        #expect(!capture.contains("enable"))
+        #expect(!capture.contains("/opt/homebrew/bin/loupe"))
+        #expect(!capture.contains(ssh))
+    }
+
+    @Test("a capture under Terminal still names that app's Settings row")
+    func captureRemedyNamesTheHostApp() {
+        let terminal = PrivacyAttribution.Client(
+            name: "Terminal", path: "/System/Applications/Utilities/Terminal.app", isSelf: false)
+        let hosted = WindowCapture.screenRecordingRemedy(for: terminal)
+        #expect(hosted.contains(
+            "then enable Terminal (/System/Applications/Utilities/Terminal.app) and restart it."))
     }
 
     /// A gui-domain LaunchAgent has no app ancestor either, and no sshd. It
