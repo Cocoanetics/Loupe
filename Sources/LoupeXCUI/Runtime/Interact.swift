@@ -18,6 +18,12 @@ extension ElementBox {
     /// XCUI types into the element, which implies focusing it first.
     func typeText(_ text: String) async throws -> ActionResult {
         let node = try await resolve()
+        if try LiveSession.underlyingTarget(of: app.target).surface == .mac {
+            try await verifyKeyboardFocus(on: node)
+            // AXValue writes can bypass SwiftUI bindings. A typing failure must
+            // stay a failure, even when setting the displayed value would work.
+            return try await run(.type(text))
+        }
         if !node.focused {
             // Focus by pressing. Plenty of text fields do not advertise AXPress,
             // so a failure here is expected rather than exceptional.
@@ -37,6 +43,28 @@ extension ElementBox {
                         + "Secure fields must be focused first — click the field, or press Tab to it.")
             }
             return try await run(.setValue(node: node.id, value: existing + text))
+        }
+    }
+
+    private func verifyKeyboardFocus(on node: UINode) async throws {
+        do {
+            if !node.focused {
+                _ = try await run(.press(node: node.id))
+            }
+            // A successful press may act through an ancestor or do nothing.
+            // Re-read even an already-focused field, keeping the resolved
+            // identity and window scope rather than accepting a new query hit.
+            let current = try await resolve()
+            guard current.id == node.id, current.identifier == node.identifier,
+                current.role == node.role, current.rawRole == node.rawRole,
+                current.focused else {
+                throw LoupeError.failed("the resolved field changed or does not have keyboard focus")
+            }
+        } catch {
+            throw LoupeError.failed(
+                "could not verify keyboard focus on \(description) (\(node.id)) in \(app.target). "
+                    + "No text was sent. Focus this field first — click it or press Tab to it — "
+                    + "then retry typeText. \(error.localizedDescription)")
         }
     }
 
