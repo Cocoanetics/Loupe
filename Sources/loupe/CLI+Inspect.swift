@@ -144,7 +144,9 @@ struct Doctor: AsyncParsableCommand {
             naming it. The system shows each prompt once per binary, so a client \
             that was already answered for — or whose grant a rebuild invalidated \
             — gets no dialog; that is reported, along with where to grant it by \
-            hand. Screen Recording reaches a running process only after a restart.
+            hand. Screen Recording reaches a running process only after a restart. \
+            Over SSH the grant follows the login, so the note names a LaunchAgent \
+            in the GUI session or a granted host app instead of this binary.
             """)
 
     @Flag(help: "Ask the system for any missing permission, rather than only reporting it.")

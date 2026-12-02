@@ -45,8 +45,10 @@ public enum Diagnostics {
         /// The grant this check needs, when that is what is missing. Here so a
         /// caller can act on it rather than parse the remedy prose.
         public var grant: Grant?
-        /// Shown whether or not the check passed: something true either way
-        /// that the user would otherwise only learn from a surprise.
+        /// Extra guidance. `render` prints it, and the remedy, only when the
+        /// check did not pass — a warning drawn as a cross included — so a
+        /// green line stays one line. The value stays on the check, and JSON
+        /// still carries it.
         public var note: String?
 
         public init(
@@ -133,7 +135,8 @@ public enum Diagnostics {
     @MainActor
     public static func run() async -> Report {
         let client = PrivacyAttribution.current
-        let surfaces = [webSurface(), macSurface(client), simulatorSurface()]
+        let osMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        let surfaces = [webSurface(), macSurface(client, osMajor: osMajor), simulatorSurface()]
         return Report(
             surfaces: surfaces, lines: render(surfaces),
             allGood: surfaces.allSatisfy(\.ok), requested: nil, attributedTo: client)
@@ -151,7 +154,9 @@ public enum Diagnostics {
             lines.append(surface.name)
             for check in surface.checks {
                 lines.append("\(check.ok ? "✓" : "✗") \(check.name)")
-                if !check.ok, let remedy = check.remedy { lines.append("    → \(remedy)") }
+                // Passing is one line. The note is still on the value for JSON.
+                guard !check.ok else { continue }
+                if let remedy = check.remedy { lines.append("    → \(remedy)") }
                 if let note = check.note { lines.append("    · \(note)") }
             }
         }
@@ -167,7 +172,7 @@ public enum Diagnostics {
     }
 
     @MainActor
-    private static func macSurface(_ client: PrivacyAttribution.Client) -> Surface {
+    private static func macSurface(_ client: PrivacyAttribution.Client, osMajor: Int) -> Surface {
         let locked =
             ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"]
                 as? Int) == 1
@@ -177,10 +182,7 @@ public enum Diagnostics {
                 Check(
                     name: "Accessibility (read the element tree, press buttons)",
                     ok: isGranted(.accessibility),
-                    remedy: "System Settings → Privacy & Security → Accessibility → add "
-                        + "\(client.settingsEntry). Grants bind to the code signature, so an unsigned "
-                        + "binary loses this on every rebuild. `loupe doctor --request` asks the "
-                        + "system for it.",
+                    remedy: accessibilityRemedy(client, osMajor: osMajor),
                     grant: .accessibility),
                 Check(
                     name: "screen is unlocked", ok: !locked, warningOnly: true,
@@ -196,9 +198,34 @@ public enum Diagnostics {
             ])
     }
 
+    /// The Privacy & Security row for `kTCCServiceAccessibility`. macOS 27
+    /// renamed it; the service underneath did not change. Callers pass the
+    /// major version so a test is not tied to the machine it runs on.
+    static func accessibilityPaneName(osMajor: Int) -> String {
+        osMajor >= 27 ? "Device Control and Data Access" : "Accessibility"
+    }
+
+    static func accessibilityRemedy(_ client: PrivacyAttribution.Client, osMajor: Int) -> String {
+        let pane = accessibilityPaneName(osMajor: osMajor)
+        let link = Grant.accessibility.settingsURL
+        if let guidance = client.sshGrantGuidance {
+            return guidance + " System Settings → Privacy & Security → \(pane) (\(link))."
+        }
+        return "System Settings → Privacy & Security → \(pane) → add "
+            + "\(client.settingsEntry) (\(link)). Grants bind to the code signature, so an unsigned "
+            + "binary loses this on every rebuild. `loupe doctor --request` asks the "
+            + "system for it."
+    }
+
     static func screenRecordingRemedy(_ client: PrivacyAttribution.Client) -> String {
-        "System Settings → Privacy & Security → Screen & System Audio Recording → enable "
-            + "\(client.settingsEntry), then restart it. `loupe doctor --request` asks the system "
+        let link = Grant.screenRecording.settingsURL
+        if let guidance = client.sshGrantGuidance {
+            return guidance
+                + " System Settings → Privacy & Security → Screen & System Audio Recording (\(link)). "
+                + "The grant only reaches a process that starts after it."
+        }
+        return "System Settings → Privacy & Security → Screen & System Audio Recording → enable "
+            + "\(client.settingsEntry) (\(link)), then restart it. `loupe doctor --request` asks the system "
             + "for it; the grant only reaches a process that starts after it."
     }
 
@@ -211,9 +238,11 @@ public enum Diagnostics {
     /// new versioned folder (Claude Code does) gets a fresh one per update. It
     /// does not block: the capture that raised it completes. Nothing public
     /// predicts it, and only the system picker avoids it, which needs a person
-    /// to choose the window — so the honest move is to say so up front.
+    /// to choose the window. The note says so when the check failed. A passing
+    /// line stays one line.
     static func screenRecordingNote(_ client: PrivacyAttribution.Client) -> String {
-        "macOS charges this grant to \(client.settingsEntry)"
+        if let guidance = client.sshGrantGuidance { return guidance }
+        return "macOS charges this grant to \(client.settingsEntry)"
             + (client.isSelf ? "" : ", the app this process runs under — not to loupe itself")
             + ". ScreenCaptureKit also shows its own reminder for that client on its first "
             + "capture and about monthly after; it does not block the capture. Allowing it there "
@@ -263,6 +292,7 @@ public enum Diagnostics {
     ///   agrees, *this* process stays blind until it is restarted.
     @MainActor
     public static func requestAccess(_ grants: [Grant] = Grant.allCases) async -> [AccessResult] {
+        let client = PrivacyAttribution.current
         var results: [AccessResult] = []
         for grant in grants {
             let before = isGranted(grant)
@@ -283,7 +313,7 @@ public enum Diagnostics {
                 AccessResult(
                     grant: grant, grantedBefore: before, grantedNow: after,
                     settingsURL: grant.settingsURL,
-                    note: note(grant: grant, before: before, after: after)))
+                    note: note(grant: grant, client: client, before: before, after: after)))
         }
         return results
     }
@@ -295,12 +325,23 @@ public enum Diagnostics {
         }
     }
 
-    private static func note(grant: Grant, before: Bool, after: Bool) -> String {
+    /// What `--request` and `loupe_request_access` tell the caller to do next.
+    ///
+    /// Over SSH the checks stay failed after the binary is granted, so the
+    /// note is the LaunchAgent guidance rather than "grant this binary" or
+    /// "restart this process". `client` is passed in so a test is not tied to
+    /// the process that runs the suite.
+    static func note(
+        grant: Grant, client: PrivacyAttribution.Client, before: Bool, after: Bool
+    ) -> String {
         if before { return "already granted; nothing to do." }
         if after {
             return grant.appliesToRunningProcess
                 ? "granted, and in effect immediately."
                 : "granted, but this process reads it only at startup — restart it."
+        }
+        if let guidance = client.sshGrantGuidance {
+            return guidance
         }
         return "asked, and not granted yet. Either a dialog is waiting to be answered, or macOS "
             + "had already recorded an answer for this binary and did not ask again — no public "

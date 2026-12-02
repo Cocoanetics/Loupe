@@ -14,20 +14,41 @@ import Foundation
 /// No public API names the responsible process, so this walks the parent chain
 /// to the nearest ancestor that is an app bundle — the process Launch Services
 /// started, which is what TCC uses unless a launcher disclaimed it. A daemon
-/// started by launchd has no such ancestor and is its own client. Best effort,
-/// and labelled that way wherever it is shown.
+/// started by launchd has no such ancestor and is its own client. An ancestor
+/// named `sshd` or `sshd-session` is an SSH login: TCC follows that login, and
+/// granting the binary does not clear the checks. Best effort, and labelled
+/// that way wherever it is shown.
 public enum PrivacyAttribution {
 
     public struct Client: Sendable, Codable, Equatable {
         /// What the user looks for in System Settings, e.g. `Terminal`.
         public var name: String
-        /// The `.app` bundle, or the bare executable when there is none.
+        /// The `.app` bundle, the sshd executable for an SSH login, or the bare
+        /// executable when this process is its own client.
         public var path: String
-        /// True when nothing above this process is an app: the grant is its own.
+        /// True when this process is the client. A gui-domain LaunchAgent with
+        /// no app ancestor still is. An SSH login is not.
         public var isSelf: Bool
 
+        /// True when `path` is an `sshd` or `sshd-session` executable. `attribute`
+        /// sets that only for an ancestor, so the flag stays a pure function of
+        /// the client a report already encodes — older JSON has no extra key.
+        public var isSSHLogin: Bool { PrivacyAttribution.isSSHDaemon(path) }
+
         /// Who to turn on in System Settings, named the way the pane lists it.
+        ///
+        /// An SSH login has no such row. This still names the responsible
+        /// process, and it is not something to paste into "enable …".
+        /// Remedies use ``sshGrantGuidance`` for that case.
         public var settingsEntry: String { isSelf ? path : "\(name) (\(path))" }
+
+        /// What works when this process is an SSH login. Nil for every other
+        /// client, which does have a Settings row.
+        public var sshGrantGuidance: String? {
+            guard isSSHLogin else { return nil }
+            return "The grant follows the SSH login, not this binary. "
+                + "A LaunchAgent in the GUI session, or a granted host app, is what works."
+        }
 
         public init(name: String, path: String, isSelf: Bool) {
             self.name = name
@@ -41,7 +62,14 @@ public enum PrivacyAttribution {
     public static let current: Client = attribute(chain: executableChain())
 
     /// Pick the client from executable paths, this process first.
+    ///
+    /// An `sshd` or `sshd-session` ancestor is decisive: the login owns the
+    /// grant, and there is no app row to enable. Otherwise the nearest app
+    /// bundle wins, and with none the process is its own client.
     static func attribute(chain: [String]) -> Client {
+        if let ssh = chain.dropFirst().first(where: isSSHDaemon) {
+            return Client(name: "SSH login", path: ssh, isSelf: false)
+        }
         for path in chain {
             if let bundle = appBundle(containing: path) {
                 return Client(
@@ -51,6 +79,15 @@ public enum PrivacyAttribution {
         }
         let own = chain.first ?? CommandLine.arguments.first ?? "loupe"
         return Client(name: (own as NSString).lastPathComponent, path: own, isSelf: true)
+    }
+
+    /// `sshd-session` is the per-connection process current macOS forks;
+    /// `sshd` is the parent that still shows up on older releases.
+    private static func isSSHDaemon(_ path: String) -> Bool {
+        switch (path as NSString).lastPathComponent {
+            case "sshd", "sshd-session": true
+            default: false
+        }
     }
 
     /// `/Applications/Foo.app/Contents/MacOS/foo` → `/Applications/Foo.app`.

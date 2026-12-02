@@ -52,10 +52,19 @@ enum WindowCapture {
     /// Names the app macOS actually charges the grant to — for a CLI that is
     /// the terminal or agent app it runs under, not `loupe` — so the user turns
     /// on the right row instead of adding a binary the system never consults.
+    /// An SSH login has no row; the same guidance `doctor` prints applies.
     static var screenRecordingRemedy: String {
-        "System Settings > Privacy & Security > Screen & System Audio Recording, "
-            + "then enable \(PrivacyAttribution.current.settingsEntry) and restart it. "
-            + "`loupe doctor` shows the status; Loupe checks first and never asks the system mid-capture."
+        screenRecordingRemedy(for: PrivacyAttribution.current)
+    }
+
+    static func screenRecordingRemedy(for client: PrivacyAttribution.Client) -> String {
+        let tail =
+            "`loupe doctor` shows the status; Loupe checks first and never asks the system mid-capture."
+        if let guidance = client.sshGrantGuidance {
+            return guidance + " " + tail
+        }
+        return "System Settings > Privacy & Security > Screen & System Audio Recording, "
+            + "then enable \(client.settingsEntry) and restart it. " + tail
     }
 
     /// Bring up the process's CoreGraphics window-server connection.

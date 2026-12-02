@@ -682,8 +682,12 @@ loupe doctor
   the binary with a stable identity or you will re-grant after every rebuild.
   macOS charges both to the app Loupe runs under — Terminal, your agent app, or
   the daemon that hosts Loupe — and `doctor` names that app (`attributedTo` in
-  `--json`). Captures check Screen Recording first and fail with that remedy
-  rather than asking the system mid-task; only `doctor --request` /
+  `--json`). An SSH session is charged to the login, not to the loupe binary;
+  granting that binary does not clear the checks. A LaunchAgent in the GUI
+  session, or a granted host app, is what works. On macOS 27 and later the
+  Accessibility row is Device Control and Data Access; `doctor` names the row
+  for the OS it is running on. Captures check Screen Recording first and fail
+  with that remedy rather than asking the system mid-task; only `doctor --request` /
   `loupe_request_access` ever ask.
 - **ScreenCaptureKit's reminder** — even with the grant, macOS shows its own
   "bypass the system private window picker" alert on a client's first capture
