@@ -292,6 +292,7 @@ public enum Diagnostics {
     ///   agrees, *this* process stays blind until it is restarted.
     @MainActor
     public static func requestAccess(_ grants: [Grant] = Grant.allCases) async -> [AccessResult] {
+        let client = PrivacyAttribution.current
         var results: [AccessResult] = []
         for grant in grants {
             let before = isGranted(grant)
@@ -312,7 +313,7 @@ public enum Diagnostics {
                 AccessResult(
                     grant: grant, grantedBefore: before, grantedNow: after,
                     settingsURL: grant.settingsURL,
-                    note: note(grant: grant, before: before, after: after)))
+                    note: note(grant: grant, client: client, before: before, after: after)))
         }
         return results
     }
@@ -324,12 +325,23 @@ public enum Diagnostics {
         }
     }
 
-    private static func note(grant: Grant, before: Bool, after: Bool) -> String {
+    /// What `--request` and `loupe_request_access` tell the caller to do next.
+    ///
+    /// Over SSH the checks stay failed after the binary is granted, so the
+    /// note is the LaunchAgent guidance rather than "grant this binary" or
+    /// "restart this process". `client` is passed in so a test is not tied to
+    /// the process that runs the suite.
+    static func note(
+        grant: Grant, client: PrivacyAttribution.Client, before: Bool, after: Bool
+    ) -> String {
         if before { return "already granted; nothing to do." }
         if after {
             return grant.appliesToRunningProcess
                 ? "granted, and in effect immediately."
                 : "granted, but this process reads it only at startup — restart it."
+        }
+        if let guidance = client.sshGrantGuidance {
+            return guidance
         }
         return "asked, and not granted yet. Either a dialog is waiting to be answered, or macOS "
             + "had already recorded an answer for this binary and did not ask again — no public "

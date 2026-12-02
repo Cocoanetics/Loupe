@@ -708,6 +708,10 @@ public actor LoupeMCPServer {
     /// - Screen Recording is read once when a process starts, so even after the
     ///   user agrees this server stays blind until it is restarted. A capture
     ///   failing right after a grant is expected, not a second fault.
+    /// - Over an SSH login the grant follows that login. `note` then says a
+    ///   LaunchAgent in the GUI session, or a host app that already holds the
+    ///   grant, is what works. Granting this binary or restarting it does not
+    ///   clear the check.
     /// - Parameter grant: `accessibility` or `screenRecording`. Omit for both.
     /// - Returns: JSON per grant: `grantedBefore`, `grantedNow`, `settingsURL`,
     ///   and a `note` saying what to do next.

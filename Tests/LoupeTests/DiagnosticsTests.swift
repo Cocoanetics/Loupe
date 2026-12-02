@@ -48,6 +48,36 @@ struct DiagnosticsTests {
 
     /// Hard-won: Accessibility takes effect at once, Screen Recording is read at
     /// process start. Not knowing that reads as "the grant did not work".
+    /// `--request` and `loupe_request_access` return this note. Over SSH it
+    /// has to carry the LaunchAgent guidance; "grant this binary" and
+    /// "restart this process" leave both checks failed.
+    @Test(
+        "an SSH request says what works",
+        arguments: Diagnostics.Grant.allCases)
+    func sshRequestNoteNamesTheWayIn(_ grant: Diagnostics.Grant) {
+        let ssh = PrivacyAttribution.Client(name: "SSH login", path: "/usr/sbin/sshd", isSelf: false)
+        let denied = Diagnostics.note(grant: grant, client: ssh, before: false, after: false)
+        #expect(denied == ssh.sshGrantGuidance)
+        #expect(denied.contains("LaunchAgent"))
+        #expect(denied.contains("granted host app"))
+        #expect(!denied.contains("restart this process"))
+        #expect(!denied.contains("this binary and did not ask"))
+        #expect(!denied.contains("/opt/homebrew/bin/loupe"))
+
+        let terminal = PrivacyAttribution.Client(
+            name: "Terminal", path: "/System/Applications/Utilities/Terminal.app", isSelf: false)
+        let stillDenied = Diagnostics.note(grant: grant, client: terminal, before: false, after: false)
+        #expect(stillDenied.contains("this binary"))
+        #expect(stillDenied.contains(grant.settingsURL))
+        if grant.appliesToRunningProcess {
+            #expect(!stillDenied.contains("restart this process"))
+        } else {
+            #expect(stillDenied.contains("restart this process"))
+        }
+        #expect(Diagnostics.note(grant: grant, client: ssh, before: true, after: true)
+            == "already granted; nothing to do.")
+    }
+
     @Test("only accessibility reaches a process that is already running")
     func grantsDifferInWhenTheyApply() {
         #expect(Diagnostics.Grant.accessibility.appliesToRunningProcess)
