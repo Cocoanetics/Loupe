@@ -165,12 +165,65 @@ struct PrivacyAttributionTests {
         #expect(client.settingsEntry.contains(client.path))
     }
 
+    /// Over SSH the parent is sshd, not an app. The grant follows that login,
+    /// and granting the loupe binary does not clear the checks.
+    @Test(
+        "an SSH ancestor is not charged to the loupe binary",
+        arguments: ["/usr/sbin/sshd", "/usr/libexec/sshd-session"])
+    func sshAncestorIsNotTheLoupeBinary(_ ssh: String) throws {
+        let client = PrivacyAttribution.attribute(chain: [
+            "/opt/homebrew/bin/loupe",
+            "/bin/zsh",
+            ssh
+        ])
+        #expect(client.path == ssh)
+        #expect(client.path != "/opt/homebrew/bin/loupe")
+        #expect(!client.isSelf)
+        #expect(client.isSSHLogin)
+        #expect(client.settingsEntry == "the SSH login")
+        let decoded = try JSONDecoder().decode(
+            PrivacyAttribution.Client.self, from: try JSONEncoder().encode(client))
+        #expect(decoded == client)
+
+        let recording = Diagnostics.screenRecordingRemedy(client)
+        let note = Diagnostics.screenRecordingNote(client)
+        let access = Diagnostics.accessibilityRemedy(client, osMajor: 27)
+        for text in [recording, note, access] {
+            #expect(!text.contains("/opt/homebrew/bin/loupe"))
+            #expect(!text.contains("loupe"))
+            #expect(text.contains("The grant follows the SSH login"))
+            #expect(text.contains("LaunchAgent"))
+            #expect(text.contains("granted host app"))
+        }
+        #expect(recording.contains("Screen & System Audio Recording"))
+        #expect(recording.contains(Diagnostics.Grant.screenRecording.settingsURL))
+        #expect(!recording.contains("Device Control and Data Access"))
+        #expect(access.contains("Device Control and Data Access"))
+        #expect(access.contains(Diagnostics.Grant.accessibility.settingsURL))
+        #expect(!access.contains("→ add "))
+    }
+
+    /// A gui-domain LaunchAgent has no app ancestor either, and no sshd. It
+    /// stays the client the user granted.
+    @Test("a LaunchAgent under launchd stays its own client")
+    func launchAgentUnderLaunchdIsItsOwnClient() {
+        let client = PrivacyAttribution.attribute(chain: [
+            "/opt/homebrew/bin/loupe",
+            "/sbin/launchd"
+        ])
+        #expect(client.isSelf)
+        #expect(!client.isSSHLogin)
+        #expect(client.path == "/opt/homebrew/bin/loupe")
+        #expect(client.settingsEntry == "/opt/homebrew/bin/loupe")
+    }
+
     /// The daemon MissionControl installs runs from /opt/homebrew/bin under
     /// launchd: no app above it, so the grant is its own.
     @Test("a launchd daemon with no app above it is its own client")
     func bareDaemonIsItsOwnClient() {
         let client = PrivacyAttribution.attribute(chain: ["/opt/homebrew/bin/missioncontrold"])
         #expect(client.isSelf)
+        #expect(!client.isSSHLogin)
         #expect(client.path == "/opt/homebrew/bin/missioncontrold")
         #expect(client.name == "missioncontrold")
         #expect(client.settingsEntry == "/opt/homebrew/bin/missioncontrold")
@@ -262,5 +315,19 @@ struct PrivacyAttributionTests {
         let report = try JSONDecoder().decode(Diagnostics.Report.self, from: Data(json.utf8))
         #expect(report.attributedTo == nil)
         #expect(report.surfaces.first?.checks.first?.note == nil)
+    }
+
+    /// The client gained `isSSHLogin` later. A report that names a client
+    /// without that key is the current host's JSON, and it still decodes.
+    @Test("a client written before SSH logins were distinguished still decodes")
+    func olderClientDecodes() throws {
+        let json = #"""
+            {"surfaces":[],"lines":[],"allGood":true,
+             "attributedTo":{"name":"Terminal","path":"/System/Applications/Utilities/Terminal.app","isSelf":false}}
+            """#
+        let report = try JSONDecoder().decode(Diagnostics.Report.self, from: Data(json.utf8))
+        #expect(report.attributedTo?.name == "Terminal")
+        #expect(report.attributedTo?.isSSHLogin == false)
+        #expect(report.attributedTo?.isSelf == false)
     }
 }
