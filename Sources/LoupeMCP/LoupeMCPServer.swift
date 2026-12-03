@@ -439,7 +439,8 @@ public actor LoupeMCPServer {
     /// - Parameter screenshots: Directory for screenshots the script attaches.
     /// - Parameter timeout: Seconds before the run is abandoned. Default 120.
     /// - Returns: JSON with `status` (passed/skipped/failed), `output`, `issues`,
-    ///   `attachments`, and `duration`.
+    ///   `attachments`, `duration`, and a `nativeWork` lifecycle snapshot. JSON
+    ///   does not carry the in-process completion subscription.
     @MCPTool
     public func loupe_script(
         source: String? = nil,

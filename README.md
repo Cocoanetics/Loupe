@@ -664,6 +664,60 @@ explaining why its windows are missing.
 The log is shared by every Loupe process on the Mac, one line per step, each prefixed with
 its pid. A call the client abandoned still leaves the last step it reached in the log.
 
+### Embedding and native work completion
+
+`Deadline.run` stops waiting when its timeout or caller cancellation wins. The native
+operation can continue after that response. Hosts that serialize UI work must hold
+their execution slot until the operation and its resource cleanup have finished.
+Establish a single-use `Deadline.WorkScope` around every complete tool invocation:
+
+```swift
+let lease = await slots.acquire() // supplied by the embedding host
+let work = Deadline.WorkScope()
+do {
+    let response = try await work.run {
+        try await tools.callTool(name, arguments: arguments)
+    }
+    publish(response)
+} catch {
+    publish(error)
+}
+Task.detached {
+    await work.completion.waitUntilDrained()
+    await slots.release(lease)
+}
+```
+
+`work.snapshot.abandonments` contains structured `deadlineExceeded` or
+`callerCancelled` records, with operation IDs, parent IDs and redacted labels where
+available. Records remain after the work finishes; their `isComplete` state and the
+snapshot's `outstandingOperationIDs` distinguish history from current work. Use
+`snapshot.isDrained` or await completion before releasing a slot: drain also requires
+the owning root to exit and required cleanup to finish. Multiple and late observers
+are supported. Cancelling an observer does not end its nonthrowing drain wait or
+cancel the native work.
+
+Each script and one-shot driver owner creates a child scope automatically. In-process
+`LoupeScript.run` callers can retain `report.completion`; `report.nativeWork` and MCP
+JSON carry an immutable snapshot. The host scope must surround the entire tool call
+to observe an outer `CallTrace` timeout that prevents a report from reaching it.
+Ordinary assertions such as `XCTFail("request was abandoned")`, source listings and
+diagnostic wording never classify native abandonment. Existing Deadline overloads,
+custom error types and `CallTrace.TimedOut` remain usable; direct legacy calls need
+an observation scope to expose live completion.
+
+An operation that never finishes keeps completion pending and retains the resources
+it needs. This API observes completion; it cannot force an uncancellable native call
+to stop. Tracking follows deadline bodies and nested scopes, including descendants
+created by surviving bodies after the outer call returns. Keep detached tasks, queue
+work and callbacks awaited inside a tracked body for their entire resource lifetime;
+fire-and-forget work outside that lifetime is not tracked, and detached tasks do not
+inherit task locals. Loupe's native callback waits remain inside their deadline bodies.
+JSON has no live subscription: older reports without `nativeWork` mean tracking is
+unknown, decoded reports have no completion handle, and operation IDs cannot reconnect
+to work after decoding or process restart. A remote consumer can quarantine outstanding
+abandonment but needs a separate protocol to observe subsequent drain.
+
 Wire it into any ACP agent, for example in `~/.acpx/config.json`:
 
 ```json
