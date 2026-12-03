@@ -20,8 +20,9 @@ public enum Deadline {
         _ body: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let description = what()
-        return try await run(
+        return try await execute(
             seconds: seconds,
+            label: description,
             timeoutError: {
                 LoupeError.failed(
                     "\(description) did not answer within \(Int(seconds))s. It was abandoned "
@@ -38,22 +39,43 @@ public enum Deadline {
         timeoutError: @escaping @Sendable () -> any Error,
         _ body: @escaping @Sendable () async throws -> T
     ) async throws -> T {
+        try await execute(seconds: seconds, label: nil, timeoutError: timeoutError, body)
+    }
+
+    // Internal timer seam lets lifecycle tests choose the winning boundary
+    // without relying on wall-clock delays. It is inherited by work tasks.
+    @TaskLocal static var timerWait: (@Sendable () async -> Void)?
+
+    private static func execute<T: Sendable>(
+        seconds: Double,
+        label: String?,
+        timeoutError: @escaping @Sendable () -> any Error,
+        _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
         // `isFinite` as well as `> 0`: an infinite or absurd deadline would
         // otherwise overflow the nanosecond conversion and trap.
         guard seconds > 0, seconds.isFinite else { return try await body() }
-        let gate = Gate<T>()
+        let token = WorkToken.register(label: label)
+        let gate = Gate<T>(token: token)
         // Unstructured rather than detached so the body keeps the caller's
         // task-locals (the call's context and trace); it still does not inherit
         // the caller's cancellation, which is handled explicitly below.
         let work = Task {
-            do { gate.finish(.success(try await body())) } catch { gate.finish(.failure(error)) }
+            await $workContext.withValue(token.childContext) {
+                do { gate.finishWork(.success(try await body())) } catch { gate.finishWork(.failure(error)) }
+            }
         }
+        let wait = timerWait
         let timer = Task.detached {
-            let nanoseconds = (seconds * 1_000_000_000).rounded()
-            try? await Task.sleep(
-                nanoseconds: nanoseconds < Double(UInt64.max) ? UInt64(nanoseconds) : .max)
+            if let wait {
+                await wait()
+            } else {
+                let nanoseconds = (seconds * 1_000_000_000).rounded()
+                try? await Task.sleep(
+                    nanoseconds: nanoseconds < Double(UInt64.max) ? UInt64(nanoseconds) : .max)
+            }
             guard !Task.isCancelled else { return }
-            gate.finish(.failure(timeoutError()))
+            gate.stopWaiting(reason: .deadlineExceeded, error: timeoutError)
             // Abandoned, not forgotten: a body that honours cancellation stops
             // here instead of carrying on driving the target.
             work.cancel()
@@ -65,7 +87,7 @@ public enum Deadline {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { gate.attach($0) }
         } onCancel: {
-            gate.finish(.failure(CancellationError()))
+            gate.stopWaiting(reason: .callerCancelled, error: { CancellationError() })
             work.cancel()
             timer.cancel()
         }
@@ -94,6 +116,9 @@ private final class Gate<T: Sendable>: @unchecked Sendable {
     private var continuation: CheckedContinuation<T, any Error>?
     private var pending: Result<T, any Error>?
     private var done = false
+    private let token: WorkToken
+
+    init(token: WorkToken) { self.token = token }
 
     func attach(_ continuation: CheckedContinuation<T, any Error>) {
         lock.lock()
@@ -106,10 +131,28 @@ private final class Gate<T: Sendable>: @unchecked Sendable {
         lock.unlock()
     }
 
-    func finish(_ result: Result<T, any Error>) {
+    func finishWork(_ result: Result<T, any Error>) {
+        lock.lock()
+        let won = !done
+        done = true
+        lock.unlock()
+        token.finish()
+        if won { deliver(result) }
+    }
+
+    func stopWaiting(reason: Deadline.AbandonmentReason, error: () -> any Error) {
         lock.lock()
         guard !done else { return lock.unlock() }
         done = true
+        // Serialized with body completion, and recorded before publishing the
+        // verdict. Recording only touches internal state, never client code.
+        token.abandon(reason)
+        lock.unlock()
+        deliver(.failure(error()))
+    }
+
+    private func deliver(_ result: Result<T, any Error>) {
+        lock.lock()
         if let continuation {
             self.continuation = nil
             lock.unlock()
