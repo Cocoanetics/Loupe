@@ -301,6 +301,44 @@ load before every `tap()`, throwing away the login you just performed. `@session
 targets are the exception in the other direction — their shutdown is a no-op, so
 a script can attach to a session someone else opened and leave it running.
 
+**A timeout response and native completion are separate events.** Each invocation
+of `ScriptRunner.run` establishes a child `Deadline.WorkScope` before acquiring a
+driver or evaluating the interpreter. Both `Outcome` and `ScriptReport` carry
+`nativeWork` snapshots and a live `completion` handle. A nested deadline records
+structured abandonment before the bridge renders its error, so `try?`, polling,
+focus-error transformations and fallback paths retain it even when the script
+eventually passes. Assertion text, source, output and filenames are never inspected
+for this signal.
+
+```swift
+let report = await LoupeScript.run(request, timeout: 120)
+publish(report) // may be a prompt failure while native work is still finishing
+await report.completion?.waitUntilDrained()
+// It is now safe for the embedding host to release this invocation's UI slot.
+```
+
+The immutable `nativeWork.abandonments` array records `deadlineExceeded` or
+`callerCancelled`, operation and parent IDs, redacted labels where available, and
+whether each operation had finished when the snapshot was taken. Historical
+abandonment can coexist with a drained scope. `outstandingOperationIDs`, `rootExited`
+and `pendingCleanup` describe current state; in process, `completion.snapshot`
+refreshes it and `isDrained` combines those conditions. The live handle supports
+late, multiple and cancelled observers; cancellation never releases the wait early.
+
+Drivers are retained during preparation, including failure, and until native
+producers finish. Shutdown is awaited for ordinary runs and deferred for outstanding
+native work; completion includes shutdown. A script timeout preserves partial
+issues, output, attachments and native-work metadata while replacing the verdict.
+A cooperative script timeout that fully unwinds has no outstanding native work.
+
+MCP JSON encodes `nativeWork` but omits `completion`. Older JSON without metadata
+decodes with `nativeWork == nil` (tracking unknown); decoded reports never have a
+live handle. JSON cannot notify a remote host of later drain or reconnect via an
+operation ID. An operation that never finishes keeps its resources and completion
+pending. Detached work or callbacks must remain awaited inside a tracked body for
+their full lifetime. For hosts using `LoupeTools`, scope the entire invocation to
+also cover an outer `CallTrace` timeout; see the README's embedding example.
+
 **Element types are a table, not 240 closures.** 82 query providers across three
 receiver types vary only in which roles satisfy them. Every name is registered
 even when nothing can back it, so pasting a real test in never dies on an unknown

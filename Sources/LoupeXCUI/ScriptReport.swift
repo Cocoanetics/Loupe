@@ -34,6 +34,15 @@ public struct ScriptReport: Codable, Sendable {
     public var output: String
     /// Screenshots the script attached, as file paths.
     public var attachments: [String]
+    /// Nil for legacy JSON whose tracking state is unknown. Newly run scripts
+    /// include a known snapshot, even for ordinary assertions and diagnostics.
+    public var nativeWork: Deadline.WorkSnapshot?
+    /// Live observation is available only in process, never after JSON decoding.
+    public var completion: Deadline.Completion?
+
+    private enum CodingKeys: String, CodingKey {
+        case status, script, duration, reason, error, issues, output, attachments, nativeWork
+    }
 
     public var isSuccess: Bool { status != .failed }
 
@@ -101,6 +110,7 @@ public struct ScriptRequest: Sendable {
 
 /// The one place a script is run on behalf of somebody.
 public enum LoupeScript {
+    @TaskLocal static var timeoutWait: (@Sendable () async -> Void)?
 
     /// Run a script and report what happened.
     ///
@@ -152,7 +162,9 @@ public enum LoupeScript {
             reason: nil, error: nil,
             issues: (outcome?.issues ?? []).map(Secrets.redact),
             output: Secrets.redact(collected.text),
-            attachments: (outcome?.attachments ?? []).map(\.path))
+            attachments: (outcome?.attachments ?? []).map(\.path),
+            nativeWork: outcome?.completion?.snapshot ?? outcome?.nativeWork,
+            completion: outcome?.completion)
 
         // A run that ran out of time is exactly the one whose partial findings
         // matter — what already failed, and how far it got — so the report keeps
@@ -225,10 +237,14 @@ public enum LoupeScript {
         return await withTaskGroup(of: T?.self) { group in
             group.addTask { await body() }
             group.addTask {
-                let nanoseconds = (timeout * 1_000_000_000).rounded()
-                try? await Task.sleep(
-                    nanoseconds: nanoseconds < Double(UInt64.max)
-                        ? UInt64(nanoseconds) : .max)
+                if let wait = timeoutWait {
+                    await wait()
+                } else {
+                    let nanoseconds = (timeout * 1_000_000_000).rounded()
+                    try? await Task.sleep(
+                        nanoseconds: nanoseconds < Double(UInt64.max)
+                            ? UInt64(nanoseconds) : .max)
+                }
                 return nil
             }
             let first = await group.next() ?? nil

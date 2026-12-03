@@ -117,7 +117,8 @@ public final class CallTrace: @unchecked Sendable {
     func timeoutError(after seconds: Double) -> TimedOut {
         TimedOut(
             message: "\(call) did not finish within \(Int(seconds))s; it was stuck in: \(Secrets.redact(stuckIn)). "
-                + "The call was abandoned so the next one is not blocked behind it. Each step is "
+                + "The caller stopped waiting; native work may still be running. "
+                + "Use Deadline.WorkScope completion before reusing native resources. Each step is "
                 + "logged to \(CallLog.shared.path ?? "(logging off)").")
     }
 

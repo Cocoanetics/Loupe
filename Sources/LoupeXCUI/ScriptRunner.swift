@@ -32,6 +32,9 @@ public struct ScriptRunner: Sendable {
         /// only known once the script is done.
         public var issues: [String]
         public var duration: TimeInterval
+        /// Structured state survives interpreter error rendering and swallowed errors.
+        public var nativeWork: Deadline.WorkSnapshot?
+        public var completion: Deadline.Completion?
 
         public var isSuccess: Bool {
             if case .failed = result { return false }
@@ -63,7 +66,24 @@ public struct ScriptRunner: Sendable {
         errorOutput: @escaping @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
     ) async -> Outcome {
         let started = Date()
-        let session = XCUISession(options: options, driverFactory: driverFactory)
+        let work = Deadline.WorkScope()
+        let session = XCUISession(options: options, driverFactory: driverFactory, workScope: work)
+        var outcome = await work.run(cleanup: { await session.shutdown() }, {
+            await evaluate(source: source, fileName: fileName, session: session,
+                           output: output, errorOutput: errorOutput)
+        })
+        outcome.nativeWork = work.snapshot
+        outcome.completion = work.completion
+        outcome.duration = Date().timeIntervalSince(started)
+        return outcome
+    }
+
+    private func evaluate(
+        source: String, fileName: String, session: XCUISession,
+        output: @escaping @Sendable (String) -> Void,
+        errorOutput: @escaping @Sendable (String) -> Void
+    ) async -> Outcome {
+        let started = Date()
         let interpreter = Interpreter(output: output, error: errorOutput)
         let module = XCUIModule(session: session, defaultTarget: defaultTarget)
 
@@ -118,11 +138,9 @@ public struct ScriptRunner: Sendable {
                 errorOutput("could not write screenshots: \(error.localizedDescription)\n")
             }
         }
-        await session.shutdown()
-
         return Outcome(
             result: result, attachments: attachments, issues: issues,
-            duration: Date().timeIntervalSince(started))
+            duration: Date().timeIntervalSince(started), nativeWork: nil, completion: nil)
     }
 
     public func run(

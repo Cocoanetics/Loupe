@@ -152,6 +152,9 @@ enum Boxing {
     /// Turn a Loupe failure into something the script's own error text can show
     /// without leaking a secret that was interpolated into a field.
     static func runtimeError(_ error: any Error) -> RuntimeError {
+        // Deadline records native abandonment in the active WorkScope before
+        // reaching this renderer. The text is diagnostic only; callers never
+        // need to recover structured lifecycle information from it.
         if let error = error as? RuntimeError { return error }
         let text = (error as? LoupeError)?.errorDescription ?? error.localizedDescription
         return RuntimeError.invalid(Secrets.redact(text))

@@ -1,11 +1,29 @@
 import Foundation
 import LoupeKit
+import LoupeXCUI
 import Testing
 
 @testable import LoupeMCP
 
 @Suite("Composable tool set")
 struct LoupeToolsTests {
+
+    @Test func scriptMetadataSurvivesMCPEncoding() async throws {
+        let scope = Deadline.WorkScope()
+        let result = try await scope.run {
+            try await LoupeTools().callTool("loupe_script", arguments: [
+                "source": .string("import XCUIAutomation\nXCTFail(\"request was abandoned\")")
+            ])
+        }
+        let text = try #require(result as? String)
+        let report = try JSONDecoder().decode(ScriptReport.self, from: Data(text.utf8))
+        #expect(report.status == .failed)
+        #expect(report.nativeWork?.abandonments.isEmpty == true)
+        #expect(report.nativeWork?.isDrained == true)
+        #expect(report.completion == nil)
+        await scope.completion.waitUntilDrained()
+        #expect(scope.snapshot.abandonments.isEmpty)
+    }
 
     @Test func actingToolOffersAndParsesOrderedSteps() async throws {
         let tools = LoupeTools()

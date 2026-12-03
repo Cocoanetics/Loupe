@@ -8,6 +8,33 @@ import Testing
 @Suite("Bounded, traced calls")
 struct CallTraceTests {
 
+    @Test func tracedTimeoutParticipatesInWorkScope() async {
+        let scope = Deadline.WorkScope()
+        let entered = WorkLatch()
+        let release = WorkLatch()
+        let timer = WorkLatch()
+        let call = Task {
+            await timer.withDeadlineTimer {
+                do {
+                    try await scope.run {
+                        try await CallTrace.run("fixture", seconds: 1) {
+                            await entered.open()
+                            await release.wait()
+                        }
+                    }
+                    Issue.record("expected timeout")
+                } catch { #expect(error is CallTrace.TimedOut) }
+            }
+        }
+        await entered.wait()
+        await timer.open()
+        await call.value
+        #expect(scope.snapshot.abandonments.first?.reason == .deadlineExceeded)
+        #expect(!scope.snapshot.isDrained)
+        await release.open()
+        await scope.completion.waitUntilDrained()
+    }
+
     @Test func timeoutNamesTheStepItWasStuckIn() async throws {
         let started = ContinuousClock.now
         do {

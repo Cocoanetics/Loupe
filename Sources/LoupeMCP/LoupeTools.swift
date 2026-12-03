@@ -26,6 +26,11 @@ public struct LoupeTool: Sendable {
 ///
 /// One instance keeps what the tools remember between calls (the last comparison
 /// per session), so share it across the calls that belong together.
+///
+/// Hosts serializing native UI work should establish a `Deadline.WorkScope`
+/// around each entire invocation and release their slot only after its
+/// `completion.waitUntilDrained()`. A timeout can return while native work and
+/// driver cleanup continue, including when a failed script report is returned.
 public final class LoupeTools: MCPToolProviding, Sendable {
 
     private let engine: LoupeMCPServer

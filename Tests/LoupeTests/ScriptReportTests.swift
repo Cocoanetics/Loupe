@@ -86,6 +86,8 @@ struct ScriptReportTests {
         // that output is often the only clue to where it got stuck.
         #expect(report.output.contains("before"))
         #expect(!report.output.contains("after"))
+        #expect(report.nativeWork?.abandonments.isEmpty == true)
+        #expect(report.nativeWork?.isDrained == true)
     }
 
     /// A timed-out run is the one whose partial findings matter most: what had
@@ -143,6 +145,20 @@ struct ScriptReportTests {
         #expect(decoded.status == .failed)
         #expect(decoded.issues == report.issues)
         #expect(decoded.script == "test")
+        #expect(decoded.nativeWork == report.nativeWork)
+        #expect(decoded.nativeWork?.isDrained == true)
+        #expect(decoded.completion == nil)
+    }
+
+    @Test func legacyJSONHasUnknownTracking() throws {
+        let json = """
+            {"status":"failed","script":"old.swift","duration":1,"error":"abandoned",\
+            "issues":[],"output":"","attachments":[]}
+            """
+        let report = try JSONDecoder().decode(ScriptReport.self, from: Data(json.utf8))
+        #expect(report.status == .failed)
+        #expect(report.nativeWork == nil)
+        #expect(report.completion == nil)
     }
 }
 
