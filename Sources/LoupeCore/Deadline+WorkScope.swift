@@ -81,7 +81,9 @@ extension Deadline {
                 await Deadline.$workContext.withValue(context) { await cleanup() }
                 state.finishCleanup()
             } else {
-                Task.detached { [state] in
+                // Unstructured so caller cancellation cannot cancel cleanup,
+                // while retaining logging and host task locals.
+                Task { [state] in
                     await state.waitForProducers()
                     await Deadline.$workContext.withValue(context) { await cleanup() }
                     state.finishCleanup()

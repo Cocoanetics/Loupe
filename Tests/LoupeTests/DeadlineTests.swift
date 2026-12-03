@@ -215,6 +215,83 @@ actor WorkLatch {
         }
     }
 
+}
+
+extension DeadlineTests {
+    @Test func rootMustExitBeforeAnEmptyScopeDrains() async {
+        let scope = Deadline.WorkScope()
+        let entered = WorkLatch()
+        let release = WorkLatch()
+        let call = Task {
+            await scope.run {
+                await entered.open()
+                await release.wait()
+            }
+        }
+        await entered.wait()
+        #expect(scope.snapshot.outstandingOperationIDs.isEmpty)
+        #expect(!scope.snapshot.rootExited)
+        #expect(!scope.snapshot.isDrained)
+        await release.open()
+        await call.value
+        await scope.completion.waitUntilDrained()
+    }
+
+    @Test func concurrentScopesKeepSeparateHistoriesAndCompletion() async {
+        let scopes = [Deadline.WorkScope(), Deadline.WorkScope()]
+        let entered = [WorkLatch(), WorkLatch()]
+        let releases = [WorkLatch(), WorkLatch()]
+        let timer = WorkLatch()
+        let calls = scopes.enumerated().map { index, scope in
+            Task {
+                await timer.withDeadlineTimer {
+                    try? await scope.run {
+                        try await Deadline.run(seconds: 1, "independent \(index)") {
+                            await entered[index].open()
+                            await releases[index].wait()
+                        }
+                    }
+                }
+            }
+        }
+        await entered[0].wait()
+        await entered[1].wait()
+        await timer.open()
+        for call in calls { await call.value }
+        #expect(scopes[0].snapshot.abandonments.map(\.label) == ["independent 0"])
+        #expect(scopes[1].snapshot.abandonments.map(\.label) == ["independent 1"])
+        await releases[0].open()
+        await scopes[0].completion.waitUntilDrained()
+        #expect(!scopes[1].snapshot.isDrained)
+        await releases[1].open()
+        await scopes[1].completion.waitUntilDrained()
+    }
+
+    @Test func operationLabelsAreRedacted() async throws {
+        let secret = "scope-secret-\(UUID())"
+        let label = try EnvironmentInterpolation.expand("reading {{TOKEN}}", environment: ["TOKEN": secret])
+        let scope = Deadline.WorkScope()
+        let entered = WorkLatch()
+        let release = WorkLatch()
+        let timer = WorkLatch()
+        let call = Task {
+            await timer.withDeadlineTimer {
+                try? await scope.run {
+                    try await Deadline.run(seconds: 1, label) {
+                        await entered.open()
+                        await release.wait()
+                    }
+                }
+            }
+        }
+        await entered.wait()
+        await timer.open()
+        await call.value
+        #expect(scope.snapshot.abandonments.first?.label == "reading ••••")
+        await release.open()
+        await scope.completion.waitUntilDrained()
+    }
+
     @Test func normalResultsDoNotEvaluateTimeoutFactory() async throws {
         let timer = WorkLatch()
         let scope = Deadline.WorkScope()

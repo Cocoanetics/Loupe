@@ -17,8 +17,11 @@ public actor XCUISession {
     typealias DriverFactory = @Sendable (Target, Loupe.Options) async throws -> any UIDriver
 
     private var drivers: [String: any UIDriver] = [:]
+    private var ownedDrivers: [any UIDriver] = []
     private let options: Loupe.Options
     private let driverFactory: DriverFactory
+    /// Retained with drivers until their native producers and cleanup finish.
+    private let workScope: Deadline.WorkScope?
     /// Screenshots the script asked to keep, in order taken.
     private(set) var attachments: [(name: String, png: Data)] = []
     /// A failure and where in the script it was recorded.
@@ -35,11 +38,13 @@ public actor XCUISession {
     public init(options: Loupe.Options = .default) {
         self.options = options
         self.driverFactory = Self.makeDriver
+        self.workScope = nil
     }
 
-    init(options: Loupe.Options, driverFactory: @escaping DriverFactory) {
+    init(options: Loupe.Options, driverFactory: @escaping DriverFactory, workScope: Deadline.WorkScope? = nil) {
         self.options = options
         self.driverFactory = driverFactory
+        self.workScope = workScope
     }
 
     nonisolated static func makeDriver(for target: Target, options: Loupe.Options) async throws -> any UIDriver {
@@ -67,6 +72,9 @@ public actor XCUISession {
         let key = target.description
         if let existing = drivers[key] { return existing }
         let driver = try await driverFactory(target, options)
+        // Preparation can itself abandon native work or fail. Own the driver
+        // before it starts so neither path loses the required shutdown.
+        ownedDrivers.append(driver)
         try await driver.prepare()
         drivers[key] = driver
         return driver
@@ -78,10 +86,12 @@ public actor XCUISession {
 
     /// Close every driver the script opened.
     public func shutdown() async {
-        for driver in drivers.values {
+        let owned = ownedDrivers
+        ownedDrivers.removeAll()
+        drivers.removeAll()
+        for driver in owned {
             await driver.shutdown()
         }
-        drivers.removeAll()
     }
 
     /// Write every recorded screenshot into a directory, numbered in the order

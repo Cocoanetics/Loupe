@@ -85,15 +85,11 @@ public enum Loupe {
         // `Self.` is required: inside this scope the name `driver` is the constant
         // being bound, so the unqualified call cannot resolve.
         let driver = try await MainActor.run { try Self.driver(for: target, options: options) }
-        try await driver.prepare()
-        do {
-            let result = try await body(driver)
-            await driver.shutdown()
-            return result
-        } catch {
-            await driver.shutdown()
-            throw error
-        }
+        let work = Deadline.WorkScope()
+        return try await work.run(cleanup: { await driver.shutdown() }, {
+            try await driver.prepare()
+            return try await body(driver)
+        })
     }
 
     // MARK: - One-shot verbs
