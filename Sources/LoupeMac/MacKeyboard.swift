@@ -144,32 +144,43 @@ enum MacKeyboard {
     /// emoji (surrogate pairs) through unharmed. Because the characters travel as
     /// Unicode, this path is immune to the keyboard-layout problem that key codes
     /// have.
-    static func type(_ text: String, to pid: pid_t) async throws {
+    @MainActor
+    static func type(
+        _ text: String, to pid: pid_t, verifyFocus: () throws -> Void = {},
+        postCharacter: (Character, CGEventSource?, pid_t) throws -> Void = MacKeyboard.post
+    ) async throws {
         let source = CGEventSource(stateID: .privateState)
         for character in text {
-            // Return and Tab must go through their key codes: apps treat them as
-            // commands (insert a newline, move focus), not as text input.
-            switch character {
-                case "\n", "\r":
-                    try post(key: namedKeys["return"]!, flags: [], to: pid)
-                case "\t":
-                    try post(key: namedKeys["tab"]!, flags: [], to: pid)
-                default:
-                    let utf16 = Array(String(character).utf16)
-                    guard let press = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-                        let release = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-                    else {
-                        throw LoupeError.failed("could not create a keyboard event for '\(character)'")
-                    }
-                    press.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                    release.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                    press.postToPid(pid)
-                    release.postToPid(pid)
-            }
+            // No suspension between checking native focus and posting this
+            // character. Check again after every inter-character delay too.
+            try verifyFocus()
+            try postCharacter(character, source, pid)
             // Apps that re-layout on every keystroke drop events posted back to
             // back; 3 ms is below human typing speed and still gives the run loop
             // a turn.
             try await Task.sleep(nanoseconds: 3_000_000)
+        }
+    }
+
+    private static func post(_ character: Character, source: CGEventSource?, to pid: pid_t) throws {
+        // Return and Tab must go through their key codes: apps treat them as
+        // commands (insert a newline, move focus), not as text input.
+        switch character {
+            case "\n", "\r":
+                try post(key: namedKeys["return"]!, flags: [], to: pid)
+            case "\t":
+                try post(key: namedKeys["tab"]!, flags: [], to: pid)
+            default:
+                let utf16 = Array(String(character).utf16)
+                guard let press = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                    let release = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+                else {
+                    throw LoupeError.failed("could not create a keyboard event for '\(character)'")
+                }
+                press.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                release.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                press.postToPid(pid)
+                release.postToPid(pid)
         }
     }
 }

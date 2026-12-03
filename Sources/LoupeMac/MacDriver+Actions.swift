@@ -17,6 +17,8 @@ extension MacDriver {
                 return try click(x: x, y: y, space: space, viaCursor: viaCursor)
             case .type(let text):
                 return try await type(text)
+            case .typeInto(let node, let text, let nativeIdentity):
+                return try await type(text, into: node, nativeIdentity: nativeIdentity)
             case .key(let combination):
                 return try key(combination)
             case .scrollTo(let needle):
@@ -263,27 +265,6 @@ extension MacDriver {
 
     // MARK: - Keyboard
 
-    private func type(_ text: String) async throws -> ActionResult {
-        guard let application = runningApplication, let applicationElement else {
-            throw LoupeError.targetNotFound(appLocator)
-        }
-        guard !text.isEmpty else { return ActionResult(message: "nothing to type") }
-
-        try makeFirstResponder()
-        guard let focused = AXAPI.element(applicationElement, kAXFocusedUIElementAttribute) else {
-            throw LoupeError.failed(
-                "no element in \(resolvedDescription) has keyboard focus, so typed characters would "
-                    + "go nowhere. Press or focus a text element first — or better, use setValue, "
-                    + "which is atomic and needs no focus.")
-        }
-        let name = label(of: focused, fallback: "the focused element")
-        try await MacKeyboard.type(text, to: application.processIdentifier)
-        return ActionResult(
-            message: "typed \(text.count) character(s) into \(name); key events were delivered to "
-                + "pid \(application.processIdentifier), which does not by itself prove the app "
-                + "accepted them — capture to confirm")
-    }
-
     private func key(_ combination: String) throws -> ActionResult {
         guard let application = runningApplication else {
             throw LoupeError.targetNotFound(appLocator)
@@ -366,7 +347,7 @@ extension MacDriver {
     /// app can receive them, and a background app usually has neither a main
     /// window nor a focused view. Setting `AXMain` (and `AXFocused` as a
     /// fallback) fixes that; verified not to change the frontmost application.
-    private func makeFirstResponder() throws {
+    func makeFirstResponder() throws {
         guard let window = windowElement, let applicationElement else {
             throw LoupeError.targetNotFound(appLocator)
         }
