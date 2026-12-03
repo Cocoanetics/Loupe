@@ -57,6 +57,9 @@ public struct UINode: Codable, Hashable, Sendable {
     /// what keeps an unnamed container alive: a node that is hiding something is
     /// interesting by definition, whatever its label says.
     public var elided: Elision?
+    /// Opaque token for this describe's native object. A later describe can reuse
+    /// the path; this token stays with the object and is never its value.
+    public var nativeIdentity: String?
 
     public init(
         id: String,
@@ -70,7 +73,8 @@ public struct UINode: Codable, Hashable, Sendable {
         focused: Bool = false,
         actions: [String] = [],
         children: [UINode] = [],
-        elided: Elision? = nil
+        elided: Elision? = nil,
+        nativeIdentity: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -84,6 +88,7 @@ public struct UINode: Codable, Hashable, Sendable {
         self.actions = actions
         self.children = children
         self.elided = elided
+        self.nativeIdentity = nativeIdentity
     }
 
     /// Depth-first walk including `self`.
@@ -172,9 +177,9 @@ public enum UIAction: Sendable {
     case click(x: Double, y: Double, space: CoordinateSpace, viaCursor: Bool)
     /// Type into whatever currently has focus.
     case type(String)
-    /// macOS: type only while the previously described element has native
-    /// keyboard focus. Drivers must reject this rather than drop the target.
-    case typeInto(node: String, text: String)
+    /// macOS: type only while `nativeIdentity`, when set, is still the focused
+    /// object at `node`. Reject instead of dropping the target or writing a value.
+    case typeInto(node: String, text: String, nativeIdentity: String? = nil)
     /// A named key: `return`, `tab`, `escape`, `delete`, `up`, `down`, `left`,
     /// `right`, `space`, or `cmd+s`-style combinations.
     case key(String)

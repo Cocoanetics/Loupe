@@ -8,17 +8,26 @@ import Testing
 struct LiveSessionTests {
 
     @Test func targetedTypingRetainsFocusRequirementOnTheWire() throws {
-        let action = UIAction.typeInto(node: "w1/g0/f2", text: "synthetic=canary")
+        let action = UIAction.typeInto(
+            node: "w1/g0/f2", text: "synthetic=canary", nativeIdentity: "n7")
         let wire = LiveSession.ActionWire(action)
         #expect(wire.kind == "typeInto", "older servers must reject this kind rather than type without a target")
         let data = try JSONEncoder().encode(wire)
         let decoded = try JSONDecoder().decode(LiveSession.ActionWire.self, from: data)
-        guard case .typeInto(let node, let text) = decoded.action else {
+        guard case .typeInto(let node, let text, let identity) = decoded.action else {
             Issue.record("targeted typing was lost on the wire")
             return
         }
         #expect(node == "w1/g0/f2")
         #expect(text == "synthetic=canary")
+        #expect(identity == "n7")
+        var withoutIdentity = wire
+        withoutIdentity.nativeIdentity = nil
+        guard case .typeInto(_, _, let missing) = withoutIdentity.action else {
+            Issue.record("path-only typing was dropped")
+            return
+        }
+        #expect(missing == nil)
         let parsed = try UIAction.parse(step: action.step)
         #expect(parsed.step == action.step)
         // An incomplete request cannot degrade into ordinary typing either.
@@ -27,6 +36,21 @@ struct LiveSessionTests {
             if missing == "node" { incomplete.node = nil } else { incomplete.text = nil }
             #expect(incomplete.action == nil)
         }
+    }
+
+    @Test func describedNodeKeepsNativeIdentityOnTheWire() throws {
+        let node = UINode(
+            id: "w0/f1", role: "textfield", rawRole: "AXTextField/AXSecureTextField",
+            identifier: "second-field-id", focused: true, nativeIdentity: "n4")
+        let data = try JSONEncoder().encode(node)
+        let decoded = try JSONDecoder().decode(UINode.self, from: data)
+        #expect(decoded.nativeIdentity == "n4")
+        #expect(decoded.identifier == "second-field-id")
+        let text = String(bytes: data, encoding: .utf8)
+        #expect(text?.contains("\"value\"") == false)
+        let bare = try JSONDecoder().decode(
+            UINode.self, from: JSONEncoder().encode(UINode(id: "w0/f1", role: "textfield")))
+        #expect(bare.nativeIdentity == nil)
     }
 
     @Test("@name parses as a live target and round-trips")

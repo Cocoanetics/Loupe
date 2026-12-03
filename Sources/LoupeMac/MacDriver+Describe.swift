@@ -101,6 +101,10 @@ extension MacDriver {
     }
 
     private func walkTree(_ options: DescribeOptions) -> [UINode] {
+        // Tokens from the describe the caller already holds stay valid for this
+        // one rebuild. The path cache does not: it is cleared below.
+        beginNativeIdentityGeneration()
+        defer { pruneNativeIdentities() }
         nodeIndex.removeAll()
 
         var state = WalkState(budget: Self.nodeBudget, visited: [])
@@ -195,9 +199,12 @@ extension MacDriver {
                 UINode(
                     id: id, role: "menuitem",
                     label: AXAPI.string(item, kAXTitleAttribute),
-                    elided: count > 0 ? Elision(children: count, reason: .collapsed) : nil))
+                    elided: count > 0 ? Elision(children: count, reason: .collapsed) : nil,
+                    nativeIdentity: retainNativeIdentity(item)))
         }
-        return UINode(id: menuRootID, role: "menu", label: "menu bar", children: titles)
+        return UINode(
+            id: menuRootID, role: "menu", label: "menu bar", children: titles,
+            nativeIdentity: retainNativeIdentity(menuBar))
     }
 
     /// Drop frames that describe no rectangle.
@@ -316,7 +323,8 @@ extension MacDriver {
                 focused: AXAPI.bool(element, kAXFocusedAttribute) ?? false,
                 actions: described.actions,
                 children: children,
-                elided: elided)
+                elided: elided,
+                nativeIdentity: retainNativeIdentity(element))
         ]
     }
 

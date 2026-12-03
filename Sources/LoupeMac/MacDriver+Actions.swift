@@ -17,8 +17,8 @@ extension MacDriver {
                 return try click(x: x, y: y, space: space, viaCursor: viaCursor)
             case .type(let text):
                 return try await type(text)
-            case .typeInto(let node, let text):
-                return try await type(text, into: node)
+            case .typeInto(let node, let text, let nativeIdentity):
+                return try await type(text, into: node, nativeIdentity: nativeIdentity)
             case .key(let combination):
                 return try key(combination)
             case .scrollTo(let needle):

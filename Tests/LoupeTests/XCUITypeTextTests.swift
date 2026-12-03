@@ -120,6 +120,44 @@ import Testing
         await expectUnchanged(driver)
         #expect(await driver.events == ["describe", "describe", "verify w0/f1"])
     }
+
+    @Test(arguments: [false, true], [false, true])
+    func samePathNativeReplacementRefusesBeforeTyping(_ secure: Bool, _ live: Bool) async throws {
+        let driver = TextEntryDriver(secure: secure, behavior: .replacesNativeIdentity, wireTransport: live)
+        let name = "typing-\(UUID().uuidString)"
+        var target = self.target
+        if live {
+            try LiveSession.save(
+                .init(name: name, target: target.description, port: 1,
+                      token: "unused", pid: ProcessInfo.processInfo.processIdentifier))
+            target = Target(surface: .live, locator: name)
+        }
+        defer { if live { LiveSession.remove(name) } }
+        expectFocusFailure(await run(driver, secureQuery: secure, on: target))
+        await expectUnchanged(driver)
+        // Path, identifier, role, raw role, and focus all still match, so the
+        // action reaches delivery. Trusting the rebuilt path would type.
+        #expect(await driver.events == ["describe", "describe", "verify w0/f1"])
+    }
+
+    @Test(arguments: [false, true])
+    func encodedDeliveryTypesOnlyTheRetainedField(_ secure: Bool) async throws {
+        let driver = TextEntryDriver(secure: secure, behavior: .alreadyFocused, wireTransport: true)
+        let name = "typing-\(UUID().uuidString)"
+        var target = self.target
+        try LiveSession.save(
+            .init(name: name, target: target.description, port: 1,
+                  token: "unused", pid: ProcessInfo.processInfo.processIdentifier))
+        target = Target(surface: .live, locator: name)
+        defer { LiveSession.remove(name) }
+        let outcome = await run(driver, secureQuery: secure, on: target)
+        guard case .passed = outcome.result else {
+            Issue.record("expected typing to pass, got \(outcome.result)")
+            return
+        }
+        #expect(await driver.events == ["describe", "describe", "verify w0/f1", "type"])
+        #expect(await driver.fields.map(\.value) == ["metadata", "seedsynthetic-canary"])
+    }
 }
 
 /// Typing succeeds on whichever field has focus, reproducing the dangerous
@@ -128,7 +166,7 @@ private actor TextEntryDriver: UIDriver {
     enum Behavior: Sendable {
         case pressFails, pressDoesNothing, acquiresFocus, alreadyFocused
         case focusLost, describeFails, replacesTarget, typingFails
-        case focusChangesBeforeTyping
+        case focusChangesBeforeTyping, replacesNativeIdentity
     }
 
     nonisolated let targetDescription = "mac:fixture#Credentials"
@@ -141,14 +179,18 @@ private actor TextEntryDriver: UIDriver {
     init(secure: Bool, behavior: Behavior, wireTransport: Bool = false) {
         self.behavior = behavior
         self.wireTransport = wireTransport
-        let focused = [Behavior.alreadyFocused, .focusLost, .typingFails, .focusChangesBeforeTyping].contains(behavior)
+        let focused = [
+            Behavior.alreadyFocused, .focusLost, .typingFails, .focusChangesBeforeTyping,
+            .replacesNativeIdentity
+        ].contains(behavior)
         fields = [
             UINode(id: "w0/f0", role: "textfield", rawRole: "AXTextField",
-                   value: "metadata", identifier: "first-field-id", focused: !focused),
+                   value: "metadata", identifier: "first-field-id", focused: !focused,
+                   nativeIdentity: "native-w0-f0"),
             UINode(id: "w0/f1", role: "textfield",
                    rawRole: secure ? "AXTextField/AXSecureTextField" : "AXTextField",
                    value: "seed", identifier: "second-field-id", focused: focused,
-                   actions: ["AXShowMenu", "AXConfirm"])
+                   actions: ["AXShowMenu", "AXConfirm"], nativeIdentity: "native-w0-f1")
         ]
     }
 
@@ -171,6 +213,12 @@ private actor TextEntryDriver: UIDriver {
                     // window. Rebinding the query must not authorize typing.
                     fields[1].id = "w1/f1"
                     fields[1].focused = true
+                case .replacesNativeIdentity:
+                    // Same path, identifier, role, and focus. Another record's
+                    // field now occupies the row. The native token is the only
+                    // thing that still names the field that was resolved first.
+                    fields[1].nativeIdentity = "native-w0-f1-replaced"
+                    fields[1].focused = true
                 default: break
             }
         }
@@ -184,20 +232,9 @@ private actor TextEntryDriver: UIDriver {
         }
         switch try deliveredAction(received) {
             case .press(let id):
-                events.append("press \(id)")
-                if behavior == .pressFails {
-                    throw LoupeError.unsupported("field does not advertise AXPress")
-                }
-                if behavior == .acquiresFocus {
-                    fields[0].focused = false
-                    fields[1].focused = true
-                }
-            case .typeInto(let id, let text):
-                events.append("verify \(id)")
-                guard fields.first(where: { $0.id == id })?.focused == true else {
-                    throw LoupeError.failed("keyboard focus moved before delivery — press Tab to the intended field")
-                }
-                try type(text)
+                try press(id)
+            case .typeInto(let id, let text, let nativeIdentity):
+                try typeInto(id, text: text, nativeIdentity: nativeIdentity)
             case .type(let text):
                 // Untargeted typing still succeeds on the wrong focused field.
                 try type(text)
@@ -208,6 +245,36 @@ private actor TextEntryDriver: UIDriver {
                 throw LoupeError.unsupported("unexpected action")
         }
         return ActionResult(message: "fixture action succeeded")
+    }
+
+    private func press(_ id: String) throws {
+        events.append("press \(id)")
+        if behavior == .pressFails {
+            throw LoupeError.unsupported("field does not advertise AXPress")
+        }
+        if behavior == .acquiresFocus {
+            fields[0].focused = false
+            fields[1].focused = true
+        }
+    }
+
+    /// Refuse a focused replacement that only shares the path.
+    ///
+    /// Trusting the rebuilt path would type into the field now cached there.
+    /// The token has to name that same field, or nothing is written.
+    private func typeInto(_ id: String, text: String, nativeIdentity: String?) throws {
+        events.append("verify \(id)")
+        guard let atPath = fields.first(where: { $0.id == id }), atPath.focused else {
+            throw LoupeError.failed(
+                "keyboard focus moved before delivery — press Tab to the intended field")
+        }
+        guard let nativeIdentity, atPath.nativeIdentity == nativeIdentity else {
+            throw LoupeError.failed(
+                "keyboard focus is no longer on \(id). Typing stopped to avoid another field. "
+                    + "Focus the intended field first — click it or press Tab to it — "
+                    + "then retry typeText.")
+        }
+        try type(text)
     }
 
     private func deliveredAction(_ action: UIAction) throws -> UIAction {

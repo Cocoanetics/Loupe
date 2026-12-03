@@ -176,7 +176,9 @@ extension UIAction {
             case .click(let x, let y, let space, let viaCursor):
                 return "\(viaCursor ? "cursorclick" : "click"):\(space.stepPrefix)\(x),\(y)"
             case .type(let text): return "type:\(text)"
-            case .typeInto(let node, let text): return "typeinto:\(node)=\(text)"
+            // The text form has no slot for the native token. Live-session
+            // encoding carries it; this spelling addresses the latest describe.
+            case .typeInto(let node, let text, _): return "typeinto:\(node)=\(text)"
             case .key(let key): return "key:\(key)"
             case .scroll(let dx, let dy, let node):
                 return "scroll:\(dx),\(dy)" + (node.map { "@\($0)" } ?? "")

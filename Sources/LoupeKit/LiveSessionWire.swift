@@ -193,8 +193,12 @@ extension LiveSession {
         var x: Double?
         var y: Double?
         var timeout: Double?
+        /// Opaque native-object token for `typeInto`. Absent for every other verb
+        /// and for a path-only type. Not an element value.
+        var nativeIdentity: String?
 
         init(_ action: UIAction) {
+            nativeIdentity = nil
             switch action {
                 case .press(let target):
                     kind = "press"
@@ -206,12 +210,15 @@ extension LiveSession {
                     kind = "setValue"
                     node = target
                     text = value
-                case .typeInto(let target, let value):
+                case .typeInto(let target, let value, let identity):
                     // A distinct kind makes older servers fail closed instead
                     // of ignoring the expected focus and typing elsewhere.
+                    // The token has to travel with it: a server that kept only
+                    // the path would accept a replacement field at that path.
                     kind = "typeInto"
                     node = target
                     text = value
+                    nativeIdentity = identity
                 case .click(let pointX, let pointY, let space, let viaCursor):
                     kind = viaCursor ? "cursorclick" : "click"
                     x = pointX
@@ -268,7 +275,7 @@ extension LiveSession {
                     return .setValue(node: node, value: text)
                 case "typeInto":
                     guard let node, let text else { return nil }
-                    return .typeInto(node: node, text: text)
+                    return .typeInto(node: node, text: text, nativeIdentity: nativeIdentity)
                 case "click", "cursorclick":
                     guard let x, let y else { return nil }
                     return .click(

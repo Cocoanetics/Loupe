@@ -60,6 +60,17 @@ public final class MacDriver: UIDriver {
     /// re-walkable paths, so a handle that predates the current cache still
     /// resolves; see ``element(atPath:)``.
     var nodeIndex: [String: AXUIElement] = [:]
+    /// Opaque token → the native object from the describe that issued it.
+    ///
+    /// ``nodeIndex`` is cleared on every describe, and the same path can then
+    /// name a different field. A token stays with its object across one further
+    /// describe so typing can refuse that replacement. Tokens are serial
+    /// numbers, never element values.
+    var nativeElements: [String: AXUIElement] = [:]
+    var nativeTokens: [AXKey: String] = [:]
+    var nativeGeneration: [String: Int] = [:]
+    var nativeIdentityGeneration = 0
+    var nativeIdentitySerial = 0
 
     var windowRootID: String { "w\(resolvedWindowIndex)" }
     let menuRootID = "mb"
@@ -143,6 +154,9 @@ public final class MacDriver: UIDriver {
     /// harmless.
     public func shutdown() async {
         nodeIndex.removeAll()
+        nativeElements.removeAll()
+        nativeTokens.removeAll()
+        nativeGeneration.removeAll()
         windowElement = nil
         applicationElement = nil
         runningApplication = nil

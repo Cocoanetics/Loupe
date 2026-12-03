@@ -3,19 +3,20 @@ import Foundation
 import LoupeCore
 
 extension MacDriver {
-    func type(_ text: String, into node: String? = nil) async throws -> ActionResult {
+    func type(
+        _ text: String, into node: String? = nil, nativeIdentity: String? = nil
+    ) async throws -> ActionResult {
         guard let application = runningApplication, let applicationElement else {
             throw LoupeError.targetNotFound(appLocator)
         }
         guard !text.isEmpty else { return ActionResult(message: "nothing to type") }
 
-        // Retain the native object from the last describe. Re-walking a path or
-        // resolving a label here could silently bind to a replacement field.
+        // Resolve before touching focus or posting keys. A thrown target means
+        // nothing was typed and nothing fell back to an AXValue write.
         let expected = try node.map { id in
-            guard let element = nodeIndex[id] else {
-                throw LoupeError.failed("cannot verify keyboard focus for stale element \(id) — describe it again")
-            }
-            return element
+            try typingTarget(
+                path: id, nativeIdentity: nativeIdentity,
+                named: "\(id) in \(resolvedDescription)")
         }
         try makeFirstResponder()
         let focused = AXAPI.element(applicationElement, kAXFocusedUIElementAttribute)
@@ -47,6 +48,62 @@ extension MacDriver {
             throw LoupeError.failed(
                 "keyboard focus is no longer on \(name). Typing stopped to avoid another field. "
                     + "Focus the intended field first — click it or press Tab to it — then retry typeText.")
+        }
+    }
+
+    /// The element typing must target.
+    ///
+    /// A token names the accessibility object from the describe that issued it.
+    /// The path cache is rebuilt by every later describe, so a focused field
+    /// with the same path must not replace that object. Keyboard focus is
+    /// compared with the retained object, immediately before each character.
+    func typingTarget(path: String, nativeIdentity: String?, named name: String) throws -> AXUIElement {
+        if let nativeIdentity {
+            guard let retained = nativeElements[nativeIdentity] else {
+                throw LoupeError.failed(
+                    "cannot verify keyboard focus for stale element \(name) — describe it again")
+            }
+            return retained
+        }
+        // No token: the caller asked for whatever the latest describe put here.
+        guard let described = nodeIndex[path] else {
+            throw LoupeError.failed(
+                "cannot verify keyboard focus for stale element \(name) — describe it again")
+        }
+        return described
+    }
+
+    /// Issue or reuse the opaque token for `element`. The same native object
+    /// keeps its token across describes; a different object never inherits it.
+    func retainNativeIdentity(_ element: AXUIElement) -> String {
+        let key = AXKey(element)
+        let token: String
+        if let existing = nativeTokens[key] {
+            token = existing
+        } else {
+            nativeIdentitySerial += 1
+            token = "n\(nativeIdentitySerial)"
+            nativeTokens[key] = token
+        }
+        nativeElements[token] = element
+        nativeGeneration[token] = nativeIdentityGeneration
+        return token
+    }
+
+    func beginNativeIdentityGeneration() {
+        nativeIdentityGeneration += 1
+    }
+
+    /// Drop tokens older than the previous describe. The caller of the describe
+    /// that just finished may still hold the generation before this one.
+    func pruneNativeIdentities() {
+        let oldestKept = nativeIdentityGeneration - 1
+        let stale = nativeGeneration.filter { $0.value < oldestKept }.map(\.key)
+        for token in stale {
+            nativeGeneration[token] = nil
+            if let element = nativeElements.removeValue(forKey: token) {
+                nativeTokens[AXKey(element)] = nil
+            }
         }
     }
 }

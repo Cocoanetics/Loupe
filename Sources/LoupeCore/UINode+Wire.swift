@@ -55,7 +55,7 @@ extension UINode {
 
     private enum CodingKeys: String, CodingKey {
         case id, role, rawRole, label, value, identifier, frame
-        case enabled, focused, actions, children, elided
+        case enabled, focused, actions, children, elided, nativeIdentity
     }
 
     /// Hand-written so the wire form carries only what a node actually says.
@@ -80,6 +80,7 @@ extension UINode {
         if !actions.isEmpty { try container.encode(actions, forKey: .actions) }
         if !children.isEmpty { try container.encode(children, forKey: .children) }
         try container.encodeIfPresent(elided, forKey: .elided)
+        try container.encodeIfPresent(nativeIdentity, forKey: .nativeIdentity)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -96,5 +97,6 @@ extension UINode {
         actions = try container.decodeIfPresent([String].self, forKey: .actions) ?? []
         children = try container.decodeIfPresent([UINode].self, forKey: .children) ?? []
         elided = try container.decodeIfPresent(Elision.self, forKey: .elided)
+        nativeIdentity = try container.decodeIfPresent(String.self, forKey: .nativeIdentity)
     }
 }
