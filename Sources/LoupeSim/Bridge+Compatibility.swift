@@ -3,7 +3,7 @@ import LoupeCore
 
 extension Bridge {
     // Must match the literal compiled into BridgeServer.swift. Bump when the runner changes.
-    static let runnerRevision = "loupe-screen-geometry-20261130-3"
+    static let runnerRevision = "loupe-element-type-names-20261205-1"
     static let protocolVersion = 2
     static let requiredCapabilities: Set<String> = [
         "orientation", "state", "passive-selection", "geometry", "screen-point-input"

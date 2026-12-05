@@ -172,7 +172,7 @@ public struct Bridge: Sendable {
         return UINode(
             id: id,
             role: role,
-            rawRole: raw["rawRole"] as? String,
+            rawRole: (raw["rawRole"] as? String).map(elementTypeName(for:)),
             label: raw["label"] as? String,
             value: raw["value"] as? String,
             identifier: raw["identifier"] as? String,
@@ -181,5 +181,35 @@ public struct Bridge: Sendable {
             focused: raw["focused"] as? Bool ?? false,
             actions: raw["actions"] as? [String] ?? [],
             children: (raw["children"] as? [[String: Any]] ?? []).compactMap(node(from:)))
+    }
+
+    /// XCUI's element-type case names, indexed by `XCUIElement.ElementType.rawValue`.
+    /// Must match the bridge's `Tree.name(for:)`.
+    static let elementTypeNames: [String] = [
+        "any", "other", "application", "group", "window", "sheet", "drawer", "alert", "dialog",
+        "button", "radioButton", "radioGroup", "checkBox", "disclosureTriangle", "popUpButton",
+        "comboBox", "menuButton", "toolbarButton", "popover", "keyboard", "key", "navigationBar",
+        "tabBar", "tabGroup", "toolbar", "statusBar", "table", "tableRow", "tableColumn",
+        "outline", "outlineRow", "browser", "collectionView", "slider", "pageIndicator",
+        "progressIndicator", "activityIndicator", "segmentedControl", "picker", "pickerWheel",
+        "switch", "toggle", "link", "image", "icon", "searchField", "scrollView", "scrollBar",
+        "staticText", "textField", "secureTextField", "datePicker", "textView", "menu", "menuItem",
+        "menuBar", "menuBarItem", "map", "webView", "incrementArrow", "decrementArrow", "timeline",
+        "ratingIndicator", "valueIndicator", "splitGroup", "splitter", "relevanceIndicator",
+        "colorWell", "helpTag", "matte", "dockItem", "ruler", "rulerMarker", "grid",
+        "levelIndicator", "cell", "layoutArea", "layoutItem", "handle", "stepper", "tab",
+        "touchBar", "statusItem"
+    ]
+
+    /// Runners built before the bridge spelled element types out report the
+    /// enum's debug description, `XCUIElementType(rawValue: 22)`, which no typed
+    /// query can match. Read those as the name a current runner would send.
+    static func elementTypeName(for rawRole: String) -> String {
+        let prefix = "XCUIElementType(rawValue: "
+        guard rawRole.hasPrefix(prefix), rawRole.hasSuffix(")"),
+              let value = Int(rawRole.dropFirst(prefix.count).dropLast()),
+              elementTypeNames.indices.contains(value)
+        else { return rawRole }
+        return elementTypeNames[value]
     }
 }
