@@ -9,6 +9,11 @@ import Foundation
 /// window can outlive anyone's patience; neither notices cancellation. So the
 /// loser is abandoned rather than awaited.
 ///
+/// Abandoned is not finished: the body may still be running against the
+/// target after the caller has its error. It stays listed in
+/// `Deadline.WorkScope` until it really ends, and an embedder should wait for
+/// that scope's completion before reusing the native resource.
+///
 /// Abandoning a task is a real cost, and the alternative is worse: without this
 /// a `loupe capture mac:…` that hits the ScreenCaptureKit stall sits there
 /// forever with no error, no output, and nothing to act on.
@@ -25,9 +30,10 @@ public enum Deadline {
             label: description,
             timeoutError: {
                 LoupeError.failed(
-                    "\(description) did not answer within \(Int(seconds))s. It was abandoned "
-                        + "rather than waited on, so nothing is stuck — but nothing was read "
-                        + "either. Retry, and if it repeats the app is not answering.")
+                    "\(description) did not answer within \(Int(seconds))s, so nothing was read. "
+                        + "The caller stopped waiting; native work may still be running. "
+                        + "Use Deadline.WorkScope completion before reusing native resources: "
+                        + "a retry before then may overlap it. If it repeats, the app is not answering.")
             },
             body)
     }
