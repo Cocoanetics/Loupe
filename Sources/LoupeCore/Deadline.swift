@@ -32,8 +32,8 @@ public enum Deadline {
                 LoupeError.failed(
                     "\(description) did not answer within \(Int(seconds))s, so nothing was read. "
                         + "The caller stopped waiting; native work may still be running. "
-                        + "Use Deadline.WorkScope completion before reusing native resources: "
-                        + "a retry before then may overlap it. If it repeats, the app is not answering.")
+                        + "Use Deadline.WorkScope completion before reusing native resources. "
+                        + "A retry before then may overlap it. If it repeats, the app is not answering.")
             },
             body)
     }
