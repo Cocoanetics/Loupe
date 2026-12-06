@@ -315,6 +315,38 @@ extension DeadlineTests {
         #expect(scope.snapshot.abandonments.isEmpty)
     }
 
+    /// The abandoned body is still listed as outstanding, so the message must
+    /// not tell the caller that nothing is left running.
+    @Test func labelledTimeoutSaysNativeWorkMayStillRun() async {
+        let scope = Deadline.WorkScope()
+        let entered = WorkLatch()
+        let release = WorkLatch()
+        let timer = WorkLatch()
+        let call = Task {
+            await timer.withDeadlineTimer {
+                do {
+                    try await scope.run {
+                        try await Deadline.run(seconds: 30, "reading this window's element tree") {
+                            await entered.open()
+                            await release.wait()
+                        }
+                    }
+                    return nil as String?
+                } catch { return error.localizedDescription }
+            }
+        }
+        await entered.wait()
+        await timer.open()
+        let message = await call.value ?? ""
+        #expect(message.hasPrefix("reading this window's element tree did not answer within 30s"))
+        #expect(!message.contains("nothing is stuck"))
+        #expect(message.contains("The caller stopped waiting; native work may still be running."))
+        #expect(message.contains("Use Deadline.WorkScope completion before reusing native resources."))
+        #expect(scope.snapshot.hasOutstandingWork)
+        await release.open()
+        await scope.completion.waitUntilDrained()
+    }
+
     @Test func timeoutSuccessCancellationRaces() async {
         for _ in 0..<40 {
             let scope = Deadline.WorkScope()
