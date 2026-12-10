@@ -115,6 +115,58 @@ extension ElementBox {
             .click(x: frame.centerX, y: frame.centerY, space: space, viaCursor: true))
     }
 
+    /// XCUI's `rightClick()`: open the element's context menu with `AXShowMenu`,
+    /// so the pointer never moves. The open menu's items are then reachable
+    /// through `app.menuItems`.
+    ///
+    /// An element that does not advertise `AXShowMenu` is refused rather than
+    /// clicked for real: a visible secondary click is the caller's choice, and
+    /// `cursorRightClick()` is how they make it.
+    func rightClick() async throws -> ActionResult {
+        let node = try await resolve()
+        try requireContextMenuSurface("rightClick()")
+        guard node.actions.contains("AXShowMenu") else {
+            let offered = node.actions.isEmpty ? "no actions" : node.actions.joined(separator: ", ")
+            throw LoupeError.unsupported(
+                "\(description) does not advertise AXShowMenu (it offers \(offered)), so rightClick() "
+                    + "cannot open its context menu without moving the pointer. Use cursorRightClick() "
+                    + "for a real secondary click at its centre — visible to the user, and it needs "
+                    + "the window unobscured — or right-click a parent or child element.")
+        }
+        return try await run(.showMenu(node: node.id))
+    }
+
+    /// A real secondary click at the element's centre, for the element whose
+    /// context menu `AXShowMenu` cannot open.
+    func cursorRightClick() async throws -> ActionResult {
+        let node = try await resolve()
+        try requireContextMenuSurface("cursorRightClick()")
+        guard let frame = node.frame, !frame.isEmpty else {
+            throw LoupeError.failed("\(description) has no frame to right-click")
+        }
+        return try await run(
+            .cursorRightClick(x: frame.centerX, y: frame.centerY, space: .screenPoints))
+    }
+
+    /// Context menus exist on macOS only; say what to do elsewhere before the
+    /// driver refuses with a step-shaped message.
+    private func requireContextMenuSurface(_ name: String) throws {
+        switch try LiveSession.underlyingTarget(of: app.target).surface {
+            case .mac, .live:
+                // A session's own driver decides for itself.
+                return
+            case .sim:
+                throw LoupeError.unsupported(
+                    "\(name) opens macOS context menus only. On iOS a context menu opens with a long "
+                        + "press, which a script cannot synthesize.")
+            case .web:
+                throw LoupeError.unsupported(
+                    "\(name) opens macOS context menus only. A page's own `contextmenu` handler can be "
+                        + "reached with `loupe act --eval`, dispatching a MouseEvent('contextmenu') on "
+                        + "the element.")
+        }
+    }
+
     func screenshot() async throws -> Data {
         let node = try await resolve()
         let driver = try await app.driver()
