@@ -35,11 +35,8 @@ extension WebDriver {
                 return try await runAction(WebScripts.type(text: text))
             case .typeInto:
                 throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
-            case .showMenu, .cursorRightClick:
-                throw LoupeError.unsupported(
-                    "\(action.step) — context menus are opened on mac: targets only. A page's own "
-                        + "`contextmenu` handler can be reached with eval, e.g. dispatching a "
-                        + "MouseEvent('contextmenu') on the element.")
+            case .showMenu, .cursorRightClick, .doubleTap, .longPress, .cursorDoubleClick:
+                throw Self.gestureRefusal(action)
             case .key(let combo):
                 return try await sendKey(combo)
             case .scrollTo(let node):
@@ -80,8 +77,25 @@ extension WebDriver {
                         + "to quit an application.")
 
             case .press, .setValue, .click, .type, .typeInto, .key, .scrollTo, .scroll, .showMenu,
-                .cursorRightClick:
+                .cursorRightClick, .doubleTap, .longPress, .cursorDoubleClick:
                 throw LoupeError.failed("internal: \(action) should have been handled by dispatch(_:)")
+        }
+    }
+
+    /// Context menus, double taps and long presses are native gestures; a page
+    /// can only be reached through its own handlers.
+    private static func gestureRefusal(_ action: UIAction) -> LoupeError {
+        switch action {
+            case .showMenu, .cursorRightClick:
+                return .unsupported(
+                    "\(action.step) — context menus are opened on mac: targets only. A page's own "
+                        + "`contextmenu` handler can be reached with eval, e.g. dispatching a "
+                        + "MouseEvent('contextmenu') on the element.")
+            default:
+                return .unsupported(
+                    "\(action.step) — double taps, long presses and real double clicks are not "
+                        + "synthesized on web: targets. A page's own `dblclick` handler can be reached "
+                        + "with eval, e.g. dispatching a MouseEvent('dblclick') on the element.")
         }
     }
 

@@ -163,7 +163,7 @@ extension MacDriver {
             try postMouseEvent(release, at: point, button: button, clickState: click)
         }
 
-        let kind = button == .right ? "right-clicked" : "clicked"
+        let kind = button == .right ? "right-clicked" : (clickCount == 2 ? "double-clicked" : "clicked")
         return ActionResult(
             message: String(
                 format:
@@ -186,6 +186,18 @@ extension MacDriver {
         }
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.03)
+    }
+
+    /// A real double click: two clicks whose click states are 1 and 2, so the
+    /// app reads a double click rather than two single ones.
+    ///
+    /// There is no accessibility action for a double click, so this is the only
+    /// route, and it is opt-in for the reasons ``cursorClick(x:y:button:clickCount:)``
+    /// gives — with the same safeguards and the same visibility.
+    func doubleClick(x rawX: Double, y rawY: Double, space: CoordinateSpace) throws -> ActionResult {
+        guard let window = windowElement else { throw LoupeError.targetNotFound(appLocator) }
+        let point = try screenPoint(x: rawX, y: rawY, space: space, window: window)
+        return try cursorClick(x: point.x, y: point.y, button: .left, clickCount: 2)
     }
 
     /// A real secondary click, then the context menu it opened, if any.

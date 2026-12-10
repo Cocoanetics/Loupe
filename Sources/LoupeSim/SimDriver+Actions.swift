@@ -26,7 +26,7 @@ extension SimDriver {
                 throw LoupeError.unsupported(
                     "waitFor is handled by LoupeKit, not by a driver directly — call Loupe.act(...)")
 
-            case .press, .setValue, .type, .key, .click, .scroll, .scrollTo:
+            case .press, .setValue, .type, .key, .click, .scroll, .scrollTo, .doubleTap, .longPress:
                 // Input goes through the XCUITest bridge, which is the only
                 // route that can both see an element and touch it.
                 guard let result = try await performViaBridge(action) else {
@@ -34,16 +34,26 @@ extension SimDriver {
                 }
                 return result
 
+            case .typeInto, .showMenu, .cursorRightClick, .cursorDoubleClick, .evaluate:
+                throw Self.refusal(action)
+        }
+    }
+
+    /// Verbs that exist on another surface, each with what to do here instead.
+    private static func refusal(_ action: UIAction) -> LoupeError {
+        switch action {
             case .typeInto:
-                throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
-
+                return .unsupported("typeInto requires native macOS keyboard focus verification")
             case .showMenu, .cursorRightClick:
-                throw LoupeError.unsupported(
+                return .unsupported(
                     "\(action.step) — context menus by AXShowMenu or a secondary click are macOS-only. "
-                        + "On iOS a context menu opens with a long press on the element.")
-
-            case .evaluate:
-                throw LoupeError.unsupported(
+                        + "On iOS a context menu opens with a long press on the element: longpress:<element>@1.")
+            case .cursorDoubleClick:
+                return .unsupported(
+                    "\(action.step) — a real double click is a macOS pointer action. On a simulator, "
+                        + "double tap the element instead: doubletap:<element>.")
+            default:
+                return .unsupported(
                     "evaluate runs JavaScript and only means something on a `web:` target. On a "
                         + "simulator, use .navigate with a deep link to drive the app instead.")
         }
@@ -77,7 +87,7 @@ extension SimDriver {
     private static func inputUnsupported(_ action: UIAction) -> LoupeError {
         .unsupported(
             "\(action) is not something a simulator can be asked to do. Input goes through the "
-                + "XCUITest bridge, which covers press, setValue, type, key, click, scroll and "
-                + "scrollTo; anything outside that has no equivalent on iOS.")
+                + "XCUITest bridge, which covers press, doubleTap, longPress, setValue, type, key, "
+                + "click, scroll and scrollTo; anything outside that has no equivalent on iOS.")
     }
 }
