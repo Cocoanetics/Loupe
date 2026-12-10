@@ -77,7 +77,8 @@ struct LabelSearch<Tree: AccessibilityTree> {
     /// for stops driving the app within one element.
     var isCancelled: () -> Bool = { Task.isCancelled }
 
-    /// One element read at the current level.
+    /// One element read at the current level. Also what a near miss keeps, so
+    /// the error can list them in describe order: by root, then by raw path.
     private struct Seen {
         let node: Tree.Node
         let rank: Int
@@ -92,73 +93,99 @@ struct LabelSearch<Tree: AccessibilityTree> {
         let path: [Int]
     }
 
-    func run(_ needle: String) throws -> Outcome {
+    /// What the search has spent and collected so far, across levels.
+    private struct Progress {
         var visited = Set<Tree.Key>()
-        var remaining = budget
-        var used = [Int](repeating: 0, count: roots.count)
-        var candidates: [(rank: Int, path: [Int], node: UINode)] = []
+        var remaining: Int
+        var used: [Int]
+        var candidates: [Seen] = []
         var sawContent = false
+    }
+
+    func run(_ needle: String) throws -> Outcome {
+        var progress = Progress(remaining: budget, used: roots.map { _ in 0 })
         var frontier: [[Pending]] = roots.map { [Pending(node: $0.node, parent: nil, path: [])] }
 
         for level in 0... {
-            var seen: [Seen] = []
-            var complete = true
-            for (rank, root) in roots.enumerated() {
-                for pending in frontier[rank] {
-                    if isCancelled() { throw CancellationError() }
-                    guard remaining > 0, used[rank] < (root.allowance ?? .max) else {
-                        complete = false
-                        break
-                    }
-                    guard visited.insert(tree.key(pending.node)).inserted else { continue }
-                    remaining -= 1
-                    used[rank] += 1
-                    let summary = read(pending, rootID: root.id)
-                    if summary.role != "window", summary.label != nil || summary.identifier != nil {
-                        sawContent = true
-                    }
-                    if summary.matches(needle) { candidates.append((rank, pending.path, summary)) }
-                    seen.append(Seen(node: pending.node, rank: rank, path: pending.path, summary: summary))
-                }
+            let (seen, complete) = try read(frontier, needle: needle, progress: &progress)
+            if let decided = decide(seen, complete: complete, needle: needle, progress: progress) {
+                return decided
             }
-
-            let byIdentifier = seen.filter { $0.summary.identifier == needle }
-            let exact = byIdentifier.isEmpty ? seen.filter { $0.summary.label == needle } : byIdentifier
-            if let best = exact.first {
-                guard complete else { return .unproven(exact.map(\.summary), visited: budget - remaining) }
-                let winners = exact.filter { $0.rank == best.rank }
-                guard winners.count == 1 else { return .ambiguous(winners.map(\.summary)) }
-                return .found(id: best.summary.id, node: best.node)
-            }
-
-            // Nothing below can be read: either the budget ran out or the depth
+            // Nothing below can be read once the budget has run out or the depth
             // cap is reached. A level that still has children is a truncation.
-            var next: [[Pending]] = roots.map { _ in [] }
-            var hidden = !complete
-            if complete {
-                for item in seen {
-                    if isCancelled() { throw CancellationError() }
-                    let children = tree.children(item.node)
-                    guard level < maxDepth else {
-                        if !children.isEmpty { hidden = true }
-                        continue
-                    }
-                    next[item.rank] += children.enumerated().map { index, child in
-                        Pending(node: child, parent: item.summary.id, path: item.path + [index])
-                    }
-                }
-            }
+            let (next, hidden) = try complete ? expand(seen, level: level) : ([], true)
             if hidden || next.allSatisfy(\.isEmpty) {
-                let ordered = candidates.sorted { lhs, rhs in
+                let ordered = progress.candidates.sorted { lhs, rhs in
                     lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.path.lexicographicallyPrecedes(rhs.path)
                 }
                 return .noExactMatch(
-                    candidates: ordered.map(\.node), truncated: hidden, visited: budget - remaining,
-                    sawContent: sawContent)
+                    candidates: ordered.map(\.summary), truncated: hidden, visited: budget - progress.remaining,
+                    sawContent: progress.sawContent)
             }
             frontier = next
         }
         preconditionFailure("unreachable: the loop above only ends by returning")
+    }
+
+    /// Read one level in every root, and whether all of it fitted the budget.
+    private func read(
+        _ frontier: [[Pending]], needle: String, progress: inout Progress
+    ) throws -> (seen: [Seen], complete: Bool) {
+        var seen: [Seen] = []
+        var complete = true
+        for (rank, root) in roots.enumerated() {
+            for pending in frontier[rank] {
+                if isCancelled() { throw CancellationError() }
+                guard progress.remaining > 0, progress.used[rank] < (root.allowance ?? .max) else {
+                    complete = false
+                    break
+                }
+                guard progress.visited.insert(tree.key(pending.node)).inserted else { continue }
+                progress.remaining -= 1
+                progress.used[rank] += 1
+                let summary = read(pending, rootID: root.id)
+                // The same test as describe's `hasContent`, less actions, which
+                // are not read here.
+                if summary.role != "window", summary.label != nil || summary.identifier != nil {
+                    progress.sawContent = true
+                }
+                let item = Seen(node: pending.node, rank: rank, path: pending.path, summary: summary)
+                if summary.matches(needle) { progress.candidates.append(item) }
+                seen.append(item)
+            }
+        }
+        return (seen, complete)
+    }
+
+    /// The rule, applied to one level. Nil means "look deeper".
+    private func decide(_ seen: [Seen], complete: Bool, needle: String, progress: Progress) -> Outcome? {
+        let byIdentifier = seen.filter { $0.summary.identifier == needle }
+        let exact = byIdentifier.isEmpty ? seen.filter { $0.summary.label == needle } : byIdentifier
+        guard let best = exact.first else { return nil }
+        // An unread element at this level could be the duplicate, or a better
+        // kind of match; uniqueness cannot be proved, so nothing is acted on.
+        guard complete else { return .unproven(exact.map(\.summary), visited: budget - progress.remaining) }
+        let winners = exact.filter { $0.rank == best.rank }
+        guard winners.count == 1 else { return .ambiguous(winners.map(\.summary)) }
+        return .found(id: best.summary.id, node: best.node)
+    }
+
+    /// The next level, and whether the depth cap hid any of it.
+    private func expand(_ seen: [Seen], level: Int) throws -> (next: [[Pending]], hidden: Bool) {
+        var next: [[Pending]] = roots.map { _ in [] }
+        var hidden = false
+        for item in seen {
+            if isCancelled() { throw CancellationError() }
+            let children = tree.children(item.node)
+            guard level < maxDepth else {
+                hidden = hidden || !children.isEmpty
+                continue
+            }
+            next[item.rank] += children.enumerated().map { index, child in
+                Pending(node: child, parent: item.summary.id, path: item.path + [index])
+            }
+        }
+        return (next, hidden)
     }
 
     /// What matching needs to know about one element, and no more.

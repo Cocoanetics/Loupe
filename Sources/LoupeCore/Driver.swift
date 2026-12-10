@@ -30,6 +30,11 @@ extension UIDriver {
 
     /// Resolve a node handle or a human description ("Save", "#submit") to a
     /// concrete node, re-describing so the handle is fresh.
+    ///
+    /// The first exact match in describe order wins. The Mac driver acts on
+    /// names through its own breadth-first search instead (nearest match wins,
+    /// equally near matches are an error) and comes here only for callers that
+    /// need a whole node, frame included.
     public func resolve(_ needle: String, options: DescribeOptions = .init(maxDepth: 32, interestingOnly: false))
         async throws -> UINode {
         let roots = try await describe(options)
