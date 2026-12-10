@@ -94,7 +94,7 @@ that is a better guide to what matters than the header order.
 | Queries | keyed subscript, `firstMatch`, `element(boundBy:)`, `matching(identifier:)`, `matching(_:)`, `matching(_:identifier:)`, `containing(_:)`, `count`, `allElementsBoundByIndex`, `descendants()`, `children()` |
 | Element types | all 82 query providers — `buttons`, `staticTexts`, `textFields`, `secureTextFields`, `collectionViews`, `menuItems`, `outlines`, `popUpButtons`, … |
 | Attributes | `exists`, `isEnabled`, `isHittable`, `isSelected`, `label`, `value`, `identifier`, `title`, `elementType`, `frame`, `debugDescription` |
-| Actions | `tap()`, `click()`, `typeText(_:)`, `swipeUp/Down/Left/Right()`, `screenshot()` |
+| Actions | `tap()`, `click()`, `rightClick()` (macOS), `typeText(_:)`, `swipeUp/Down/Left/Right()`, `screenshot()` |
 | Application | `XCUIApplication(bundleIdentifier:)`, `launch()`, `activate()`, `terminate()`, `state`, `launchEnvironment`, `launchArguments`, `typeKey(_:)`, `typeKey(_:modifierFlags:)` |
 | Predicates | `NSPredicate(format:)` over `label`, `identifier`, `value`, `title`, `isEnabled` with `==`, `!=`, `CONTAINS`, `BEGINSWITH`, `ENDSWITH`, `MATCHES`, `[c]`, `AND`, `OR` |
 | Expectations | `XCTAssertTrue`, `XCTAssert`, `XCTAssertFalse`, `XCTAssertEqual`, `XCTAssertNotEqual`, `XCTAssertNil`, `XCTAssertNotNil`, `XCTFail`, `XCTUnwrap`, `XCTSkip` — see below |
@@ -203,9 +203,16 @@ mean a fresh page load, throwing away the state the script just navigated to.
   short key can match something XCUI would not — `buttons["n"]` finds "Open". It
   never matches Loupe's internal node handles, though, which would be worse: an
   arbitrary element, silently.
-- `rightClick()`, `doubleTap()` and `press(forDuration:)` raise rather than
-  no-op — the accessibility layer cannot express them. **Context menus are the
-  real gap here.**
+- `rightClick()` opens the context menu with `AXShowMenu`, so the pointer never
+  moves, and only on macOS. An element that does not offer `AXShowMenu` raises
+  an error naming `cursorRightClick()`, a Loupe addition that makes a real
+  secondary click at the element's centre — visible to the user, and refused
+  when another window covers it. While a menu is open, `app.menuItems["…"]`
+  finds its items before the menu bar's; `tap()` on one presses it and checks
+  that the menu closed, and a menu the script opened is closed when the script
+  ends or fails. Simulator and web targets refuse both calls with a hint.
+- `doubleTap()` and `press(forDuration:)` raise rather than no-op — the
+  accessibility layer cannot express them.
 - iOS-only queries (`keyboards`, `pickerWheels`, `statusBars`, `touchBars`) say
   why they cannot be satisfied instead of quietly matching nothing.
 - `isSelected` reports focus and `isHittable` reports a non-empty enabled frame;

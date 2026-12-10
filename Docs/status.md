@@ -205,9 +205,12 @@ UI automation is. Tracked upstream in SwiftScript#7.
   `@Test` / `@Suite` are refused as unknown attributes
   ([SwiftScript#14](https://github.com/Cocoanetics/SwiftScript/issues/14)). The
   XCTest spellings work today, with Swift Testing's record-and-continue model.
-- **Context menus** — `rightClick()` raises rather than working, because no
-  `UIAction` can express a secondary click. Five uses in the surveyed corpus, so
-  it is the most-missed of the unavailable gestures.
+- **Context menus** — macOS only. `rightClick()` opens the menu with
+  `AXShowMenu` and refuses, naming `cursorRightClick()`, on an element that does
+  not offer it; `cursorRightClick()` is a real, visible secondary click.
+  `app.menuItems` resolves into the open menu (describe root `cm`) before the
+  menu bar. Simulator and web refuse both: iOS opens context menus with a long
+  press, which a script cannot synthesize.
 - **Simulator interaction now works** via the XCUITest bridge (`Bridge`), which
   is the only route that sees a complete tree. What remains: the runner is built
   on first use (~40 s once, then cached in `~/.loupe/bridge`), and it depends on
