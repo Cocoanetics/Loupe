@@ -85,6 +85,7 @@ extension XCUIModule {
         registerElementTextEntry(into: interpreter)
         registerElementGestures(into: interpreter)
         registerContextMenuGestures(into: interpreter)
+        registerTouchGestures(into: interpreter)
         registerUnavailableGestures(into: interpreter)
     }
 
@@ -200,13 +201,42 @@ extension XCUIModule {
         }
     }
 
+    private func registerTouchGestures(into interpreter: Interpreter) {
+        // Double taps and long presses go through the simulator's UI-test
+        // runner. macOS refuses both: cursorDoubleClick() is the visible, opt-in
+        // double click, and a timed press means nothing there.
+        for spelling in ["doubleTap()", "doubleClick()"] {
+            interpreter.bridges["func XCUIElement.\(spelling)"] = .method { receiver, _ in
+                let element = try Boxing.element(receiver, spelling)
+                do {
+                    _ = try await element.doubleTap(spelling)
+                    return .void
+                } catch { throw Boxing.runtimeError(error) }
+            }
+        }
+
+        interpreter.bridges["func XCUIElement.press(forDuration:)"] = .method { receiver, args in
+            let element = try Boxing.element(receiver, "press(forDuration:)")
+            let duration = try Boxing.double(args.first ?? .void, "press(forDuration:)")
+            do {
+                _ = try await element.press(forDuration: duration)
+                return .void
+            } catch { throw Boxing.runtimeError(error) }
+        }
+
+        interpreter.bridges["func XCUIElement.cursorDoubleClick()"] = .method { receiver, _ in
+            let element = try Boxing.element(receiver, "cursorDoubleClick()")
+            do {
+                _ = try await element.cursorDoubleClick()
+                return .void
+            } catch { throw Boxing.runtimeError(error) }
+        }
+    }
+
     private func registerUnavailableGestures(into interpreter: Interpreter) {
         // Gestures the accessibility layer cannot express. Failing loudly beats
         // a no-op that leaves the script convinced the gesture happened.
         let unavailable: [(String, String)] = [
-            ("doubleTap()", "a double click cannot be expressed as an accessibility action"),
-            ("doubleClick()", "a double click cannot be expressed as an accessibility action"),
-            ("press(forDuration:)", "a timed press cannot be expressed as an accessibility action"),
             ("press(forDuration:thenDragTo:)", "drag gestures cannot be expressed as accessibility actions"),
             ("twoFingerTap()", "multi-touch gestures require a UI-test runner"),
             ("pinch(withScale:velocity:)", "multi-touch gestures require a UI-test runner"),

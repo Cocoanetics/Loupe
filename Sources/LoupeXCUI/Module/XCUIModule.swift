@@ -71,8 +71,9 @@ public struct XCUIModule: BuiltinModule {
         before the menu bar's.
         """,
         """
-        doubleTap() and press(forDuration:) are unavailable — the accessibility \
-        layer has no way to express them.
+        doubleTap() and press(forDuration:) work on the simulator, through its \
+        UI-test runner. On macOS doubleTap() raises naming cursorDoubleClick() — \
+        a real, visible double click — and press(forDuration:) raises.
         """,
         """
         Element type queries that only exist on iOS (keyboards, pickerWheels, \
