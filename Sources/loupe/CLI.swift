@@ -228,7 +228,8 @@ struct ActionFlags: ParsableArguments {
             An ordered step, `kind:argument`. Repeatable, and steps run in exactly \
             the order you write them — use this when order matters, which for \
             anything resembling "fill a form then submit it" it does. Kinds: \
-            open, launch, set (field=value), press, click (x,y), type, key, \
+            open, launch, set (field=value), press, showmenu (element, macOS), \
+            click (x,y), cursorclick (x,y), cursorrightclick (x,y), type, key, \
             scroll (dx,dy), eval, wait (seconds).
             """)
     var step: [String] = []

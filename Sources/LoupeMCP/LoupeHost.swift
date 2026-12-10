@@ -82,6 +82,38 @@ public struct LoupeHost: Sendable {
 }
 
 extension LoupeHost {
+    /// The `loupe_act` arguments that say what one step says, or nil for a step
+    /// `loupe_act` has no spelling for.
+    ///
+    /// Lives here rather than in the CLI so the mapping can be checked against
+    /// ``ActionRequest``, which reads the same arguments back on the host.
+    public static func actArguments(_ action: UIAction) -> JSONDictionary? {
+        switch action {
+            case .press(let node): return ["press": .string(node)]
+            case .setValue(let node, let value): return ["setValue": .string("\(node)=\(value)")]
+            case .showMenu(let node): return ["showMenu": .string(node)]
+            case .type(let text): return ["type": .string(text)]
+            case .key(let key): return ["key": .string(key)]
+            case .navigate(let url): return ["open": .string(url)]
+            case .launch(let app): return ["launch": .string(app)]
+            case .typeInto, .scroll, .click, .cursorRightClick: return pointerArguments(action)
+            default: return nil
+        }
+    }
+
+    /// Input steps: aimed at a point, or carried whole as a step when no single
+    /// argument can say what they say.
+    private static func pointerArguments(_ action: UIAction) -> JSONDictionary {
+        switch action {
+            case .scroll(let dx, let dy, nil): return ["scroll": .string("\(dx),\(dy)")]
+            case .click(let x, let y, let space, let viaCursor):
+                return [(viaCursor ? "cursorClick" : "click"): .string("\(space.stepPrefix)\(x),\(y)")]
+            case .cursorRightClick(let x, let y, let space):
+                return ["cursorRightClick": .string("\(space.stepPrefix)\(x),\(y)")]
+            default: return ["steps": .array([.string(action.step)])]
+        }
+    }
+
     /// `LOUPE_HOST_TOKEN`, else the contents of the file `LOUPE_HOST_TOKEN_FILE`
     /// names. Error text names the file, never the token.
     static func token(_ environment: [String: String]) throws -> String? {

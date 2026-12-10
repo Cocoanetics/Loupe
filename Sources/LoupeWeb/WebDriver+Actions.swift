@@ -35,6 +35,11 @@ extension WebDriver {
                 return try await runAction(WebScripts.type(text: text))
             case .typeInto:
                 throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
+            case .showMenu, .cursorRightClick:
+                throw LoupeError.unsupported(
+                    "\(action.step) — context menus are opened on mac: targets only. A page's own "
+                        + "`contextmenu` handler can be reached with eval, e.g. dispatching a "
+                        + "MouseEvent('contextmenu') on the element.")
             case .key(let combo):
                 return try await sendKey(combo)
             case .scrollTo(let node):
@@ -74,7 +79,8 @@ extension WebDriver {
                     "terminating '\(what)' — call shutdown() to close this web view, or use a mac: target "
                         + "to quit an application.")
 
-            case .press, .setValue, .click, .type, .typeInto, .key, .scrollTo, .scroll:
+            case .press, .setValue, .click, .type, .typeInto, .key, .scrollTo, .scroll, .showMenu,
+                .cursorRightClick:
                 throw LoupeError.failed("internal: \(action) should have been handled by dispatch(_:)")
         }
     }
