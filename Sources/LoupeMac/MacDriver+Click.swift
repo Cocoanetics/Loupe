@@ -198,6 +198,7 @@ extension MacDriver {
         let point = try screenPoint(x: rawX, y: rawY, space: space, window: window)
         // A menu still open would be found instead of the new one.
         try await closeContextMenu()
+        ownsContextMenu = true
         let clicked = try cursorClick(x: point.x, y: point.y, button: .right)
         guard let menu = try await awaitContextMenu() else {
             return ActionResult(

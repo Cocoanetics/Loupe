@@ -76,9 +76,11 @@ public final class MacDriver: UIDriver {
     let menuRootID = "mb"
     /// The context menu open in the app, while there is one.
     let contextMenuRootID = "cm"
-    /// The context menu this driver opened, so ``shutdown()`` can close it. A
-    /// menu left open makes every later read of the app return that menu.
-    var contextMenu: AXUIElement?
+    /// Whether this driver may have opened the context menu that is open now,
+    /// so ``shutdown()`` closes it. Set *before* the call that opens one: a
+    /// caller cancelled while waiting for the menu to appear must not leave it
+    /// open. A menu left open makes every later read of the app return it.
+    var ownsContextMenu = false
     /// What ``shutdown()`` could not do, e.g. a context menu that would not
     /// close. Shutdown cannot throw, and these must not be lost.
     public private(set) var shutdownNotes: [String] = []
@@ -164,7 +166,7 @@ public final class MacDriver: UIDriver {
     public func shutdown() async {
         // Only a menu this driver opened: one the user has open is theirs.
         do {
-            if contextMenu != nil { try await closeContextMenu() }
+            if ownsContextMenu { try await closeContextMenu() }
         } catch {
             let note = "shutdown: \(error.localizedDescription)"
             shutdownNotes.append(note)
@@ -174,7 +176,7 @@ public final class MacDriver: UIDriver {
         nativeElements.removeAll()
         nativeTokens.removeAll()
         nativeGeneration.removeAll()
-        contextMenu = nil
+        ownsContextMenu = false
         windowElement = nil
         applicationElement = nil
         runningApplication = nil

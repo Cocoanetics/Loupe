@@ -43,6 +43,7 @@ extension MacDriver {
         // may refuse to open a second while the first is tracking.
         try await closeContextMenu()
 
+        ownsContextMenu = true
         let call = ShowMenuCall()
         let target = Unchecked(element)
         AXUIElementSetMessagingTimeout(element, Self.showMenuCallTimeout)
@@ -61,7 +62,6 @@ extension MacDriver {
                 throw LoupeError.failed("AXShowMenu on \(name) failed: \(AXAPI.describe(error))")
             }
             if call.result != nil, let menu = openContextMenu() {
-                contextMenu = menu
                 return ActionResult(
                     message: "opened the context menu of \(name): \(menuSummary(menu)). Press an "
                         + "item by name or by its \(contextMenuRootID)/ id; the menu closes after the "
@@ -159,12 +159,15 @@ extension MacDriver {
     /// a failure — every later read returns that menu — so one that survives
     /// both throws instead of being reported closed.
     func closeContextMenu() async throws {
-        defer { if openContextMenu() == nil { contextMenu = nil } }
+        // Ids under `cm/` name the items of whichever menu is open, so a cached
+        // one would send a press for the next menu's item to this one's.
+        forgetContextMenuPaths()
+        defer { if openContextMenu() == nil { ownsContextMenu = false } }
         guard let menu = openContextMenu() else { return }
         _ = AXAPI.perform(menu, kAXCancelAction)
-        if try await contextMenuClosed() { return }
+        if await contextMenuClosed() { return }
         postEscape()
-        if try await contextMenuClosed() { return }
+        if await contextMenuClosed() { return }
         throw LoupeError.failed(
             "a context menu is still open in \(runningApplication?.localizedName ?? appLocator) "
                 + "after AXCancel and Escape, so later reads would return the menu instead of the "
@@ -202,13 +205,22 @@ extension MacDriver {
     }
 
     /// Whether the menu went away within ``contextMenuCloseTimeout``.
-    private func contextMenuClosed() async throws -> Bool {
+    ///
+    /// The wait ignores cancellation: this is cleanup, and a cancelled caller is
+    /// exactly the one whose menu still has to be closed.
+    private func contextMenuClosed() async -> Bool {
         let deadline = Date().addingTimeInterval(Self.contextMenuCloseTimeout)
         while openContextMenu() != nil {
             guard Date() < deadline else { return false }
-            try await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(50))
         }
         return true
+    }
+
+    private func forgetContextMenuPaths() {
+        nodeIndex = nodeIndex.filter { id, _ in
+            id != contextMenuRootID && !id.hasPrefix("\(contextMenuRootID)/")
+        }
     }
 
     /// Wait for a context menu after something that may open one, such as a
@@ -216,10 +228,7 @@ extension MacDriver {
     func awaitContextMenu() async throws -> AXUIElement? {
         let deadline = Date().addingTimeInterval(Self.contextMenuAppearTimeout)
         while Date() < deadline {
-            if let menu = openContextMenu() {
-                contextMenu = menu
-                return menu
-            }
+            if let menu = openContextMenu() { return menu }
             try await Task.sleep(for: .milliseconds(50))
         }
         return nil
