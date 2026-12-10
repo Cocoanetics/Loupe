@@ -198,8 +198,11 @@ extension MacDriver {
         let point = try screenPoint(x: rawX, y: rawY, space: space, window: window)
         // A menu still open would be found instead of the new one.
         try await closeContextMenu()
-        ownsContextMenu = true
         let clicked = try cursorClick(x: point.x, y: point.y, button: .right)
+        // Only once the click was posted — a refused click opened nothing, and a
+        // menu the user opens later is theirs. Synchronous with the click, so no
+        // cancellation can fall between the two.
+        ownsContextMenu = true
         guard let menu = try await awaitContextMenu() else {
             return ActionResult(
                 message: clicked.message + " No context menu appeared within "
