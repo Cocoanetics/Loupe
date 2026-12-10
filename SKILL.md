@@ -267,8 +267,24 @@ Error: de — nothing matches that exactly. 2 element(s) contain it:
 ```
 
 Loupe will not guess, because a guess that presses something reads exactly like
-success — `press "de"` activating Delete Account is worse than any error. If the
-listing does not make the right target obvious, fall back to looking:
+success — `press "de"` activating Delete Account is worse than any error.
+
+On a Mac, when several elements match exactly, the *nearest* one wins: the
+fewest levels below its window (or menu bar, or open context menu). That is
+also why naming a shallow target — an alert's OK — stays fast in a window with
+thousands of elements: the search stops at the first level with a match.
+Within one level an identifier beats a label, and the window beats the menu bar,
+so `press "Save"` means the toolbar button over File › Save. Two exact matches
+at the same level are an error, not "first one wins":
+
+```
+Error: 'Inbox' is ambiguous — 2 elements match it exactly at the same depth:
+    cell "Inbox" → w0/g1/l0/c0
+    cell "Inbox" → w0/g1/l0/c3
+  Use the handle of the one you mean.
+```
+
+If the listing does not make the right target obvious, fall back to looking:
 
 In order, and each is quick:
 
