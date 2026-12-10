@@ -74,6 +74,14 @@ public final class MacDriver: UIDriver {
 
     var windowRootID: String { "w\(resolvedWindowIndex)" }
     let menuRootID = "mb"
+    /// The context menu open in the app, while there is one.
+    let contextMenuRootID = "cm"
+    /// The context menu this driver opened, so ``shutdown()`` can close it. A
+    /// menu left open makes every later read of the app return that menu.
+    var contextMenu: AXUIElement?
+    /// What ``shutdown()`` could not do, e.g. a context menu that would not
+    /// close. Shutdown cannot throw, and these must not be lost.
+    public private(set) var shutdownNotes: [String] = []
 
     /// `nonisolated` so a driver factory does not have to be main-actor isolated
     /// just to construct one; every method that touches AppKit or the
@@ -150,13 +158,23 @@ public final class MacDriver: UIDriver {
     }
 
     /// Nothing is held open — no window server session, no simulator, no web
-    /// view. Clearing the caches is all there is to do, and doing it twice is
-    /// harmless.
+    /// view — except a context menu this driver opened, which is closed first.
+    /// Beyond that, clearing the caches is all there is to do, and doing it twice
+    /// is harmless.
     public func shutdown() async {
+        // Only a menu this driver opened: one the user has open is theirs.
+        do {
+            if contextMenu != nil { try await closeContextMenu() }
+        } catch {
+            let note = "shutdown: \(error.localizedDescription)"
+            shutdownNotes.append(note)
+            CallTrace.mark(note)
+        }
         nodeIndex.removeAll()
         nativeElements.removeAll()
         nativeTokens.removeAll()
         nativeGeneration.removeAll()
+        contextMenu = nil
         windowElement = nil
         applicationElement = nil
         runningApplication = nil

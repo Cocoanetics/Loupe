@@ -375,3 +375,20 @@ extension DeadlineTests {
         }
     }
 }
+
+@Suite("Detached native threads")
+struct DetachedThreadTests {
+    @Test("a detached native thread stays outstanding in its scope until it returns")
+    func detachedThreadIsTracked() async {
+        let scope = Deadline.WorkScope()
+        let release = DispatchSemaphore(value: 0)
+        await scope.run {
+            Deadline.detachThread("blocked call") { release.wait() }
+        }
+        #expect(scope.snapshot.hasOutstandingWork)
+        #expect(!scope.snapshot.isDrained)
+        release.signal()
+        await scope.completion.waitUntilDrained()
+        #expect(scope.snapshot.isDrained)
+    }
+}

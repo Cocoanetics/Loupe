@@ -92,6 +92,24 @@ extension Deadline {
         }
     }
 
+    /// Run blocking native work on a thread of its own, listed in the enclosing
+    /// ``WorkScope`` until it returns.
+    ///
+    /// For a call that may block for as long as the user's UI wants it to — an
+    /// `AXShowMenu` does not return while its menu is open — and so belongs on
+    /// neither the main actor nor the cooperative pool. The caller does not wait;
+    /// the scope's completion does, so a thread still blocked when the call ends
+    /// shows up as outstanding work rather than vanishing.
+    public static func detachThread(_ label: String, _ body: @escaping @Sendable () -> Void) {
+        let token = WorkToken.register(label: label)
+        let thread = Thread {
+            body()
+            token.finish()
+        }
+        thread.name = "Loupe: \(label)"
+        thread.start()
+    }
+
     @TaskLocal static var workContext: WorkContext?
 }
 

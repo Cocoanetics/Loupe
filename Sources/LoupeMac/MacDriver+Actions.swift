@@ -10,7 +10,9 @@ extension MacDriver {
         try requireResolvedUnlessLaunching(action)
         switch action {
             case .press(let node):
-                return try await press(node)
+                return try await pressClosingContextMenu(node)
+            case .showMenu, .cursorRightClick:
+                return try await performContextMenuAction(action)
             case .setValue(let node, let value):
                 return try await setValue(node, to: value)
             case .click(let x, let y, let space, let viaCursor):
@@ -69,7 +71,7 @@ extension MacDriver {
 
     // MARK: - Press
 
-    private func press(_ needle: String) async throws -> ActionResult {
+    func press(_ needle: String) async throws -> ActionResult {
         let (id, resolved) = try await resolveElement(needle)
 
         // In list and sidebar UIs the thing carrying the label is a static text

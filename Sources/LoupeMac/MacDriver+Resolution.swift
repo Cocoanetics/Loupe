@@ -32,6 +32,8 @@ extension MacDriver {
         var current: AXUIElement
         if first == windowRootID, let window = windowElement {
             current = window
+        } else if first == contextMenuRootID, let menu = openContextMenu() {
+            current = menu
         } else if first == menuRootID, let application = applicationElement,
             let menuBar = AXAPI.element(application, kAXMenuBarAttribute) {
             current = menuBar

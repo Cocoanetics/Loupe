@@ -23,7 +23,7 @@ extension MacDriver {
         let y = point.y
 
         if viaCursor {
-            return try cursorClick(x: x, y: y)
+            return try cursorClick(x: x, y: y, button: .left)
         }
         try requirePoint(x: x, y: y, inside: window)
         guard let hit = AXAPI.elementAt(application, x: x, y: y) else {
@@ -124,7 +124,12 @@ extension MacDriver {
     /// one under the point. Without that check a click aimed at an occluded window
     /// lands on whatever is covering it — which is the user's own app, doing
     /// something nobody asked for.
-    private func cursorClick(x: Double, y: Double) throws -> ActionResult {
+    ///
+    /// `clickCount` sets the click state the app reads, so a double click is two
+    /// clicks with counts 1 and 2 rather than two unrelated single clicks.
+    private func cursorClick(
+        x: Double, y: Double, button: CGMouseButton, clickCount: Int = 1
+    ) throws -> ActionResult {
         guard let application = runningApplication, let window = windowElement else {
             throw LoupeError.targetNotFound(appLocator)
         }
@@ -150,23 +155,59 @@ extension MacDriver {
         }
 
         let point = CGPoint(x: x, y: y)
-        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            guard
-                let event = CGEvent(
-                    mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                    mouseButton: .left)
-            else { throw LoupeError.failed("could not synthesize a mouse event") }
-            event.post(tap: .cghidEventTap)
-            Thread.sleep(forTimeInterval: 0.03)
+        let (press, release): (CGEventType, CGEventType) =
+            button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+        try postMouseEvent(.mouseMoved, at: point, button: button, clickState: 0)
+        for click in 1...max(clickCount, 1) {
+            try postMouseEvent(press, at: point, button: button, clickState: click)
+            try postMouseEvent(release, at: point, button: button, clickState: click)
         }
 
+        let kind = button == .right ? "right-clicked" : "clicked"
         return ActionResult(
             message: String(
                 format:
-                    "clicked for real at screen point (%.0f, %.0f) on %@. The pointer moved and was put "
+                    "%@ for real at screen point (%.0f, %.0f) on %@. The pointer moved and was put "
                     + "back; the click will have brought %@ forward, exactly as a user's click would. "
                     + "This is the one action here the user can see.",
-                x, y, name, name))
+                kind, x, y, name, name))
+    }
+
+    private func postMouseEvent(
+        _ type: CGEventType, at point: CGPoint, button: CGMouseButton, clickState: Int
+    ) throws {
+        guard
+            let event = CGEvent(
+                mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                mouseButton: button)
+        else { throw LoupeError.failed("could not synthesize a mouse event") }
+        if clickState > 0 {
+            event.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
+        }
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.03)
+    }
+
+    /// A real secondary click, then the context menu it opened, if any.
+    ///
+    /// The opt-in fallback for elements that do not advertise `AXShowMenu`;
+    /// the same safeguards and the same visibility as ``cursorClick(x:y:button:clickCount:)``.
+    func rightClick(x rawX: Double, y rawY: Double, space: CoordinateSpace) async throws
+        -> ActionResult {
+        guard let window = windowElement else { throw LoupeError.targetNotFound(appLocator) }
+        let point = try screenPoint(x: rawX, y: rawY, space: space, window: window)
+        // A menu still open would be found instead of the new one.
+        try await closeContextMenu()
+        let clicked = try cursorClick(x: point.x, y: point.y, button: .right)
+        guard let menu = try await awaitContextMenu() else {
+            return ActionResult(
+                message: clicked.message + " No context menu appeared within "
+                    + "\(Int(Self.contextMenuAppearTimeout))s — capture to see what the click did.")
+        }
+        return ActionResult(
+            message: clicked.message + " It opened a context menu: \(menuSummary(menu)). Press an "
+                + "item by name or by its \(contextMenuRootID)/ id.",
+            payload: contextMenuRootID)
     }
 
     /// Refuse the click unless the target app owns the window a real cursor would

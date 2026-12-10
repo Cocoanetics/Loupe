@@ -14,7 +14,7 @@ extension MacDriver {
     private static let valueLimit = 400
 
     /// Walk the accessibility tree of the window, plus the application's menu
-    /// bar.
+    /// bar, and a context menu while one is open.
     ///
     /// The menu bar is included because menus are how most Mac apps expose their
     /// behavior, and `AXPress` on a menu item works on a background app. Menu
@@ -123,6 +123,13 @@ extension MacDriver {
             return applyFilter(options, to: roots)
         }
 
+        // An open context menu first, in either scope: it is small, it is what
+        // the caller just opened, and resolution takes the first match in tree
+        // order — so its "Copy" wins over the Edit menu's.
+        if let menu = openContextMenu() {
+            roots += walk(
+                menu, identity: .root(contextMenuRootID), depth: 0, options: options, state: &state)
+        }
         if let window = windowElement {
             roots += walk(
                 window, identity: .root(windowRootID), depth: 0, options: options, state: &state)
