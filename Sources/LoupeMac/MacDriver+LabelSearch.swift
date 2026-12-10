@@ -100,6 +100,9 @@ struct LabelSearch<Tree: AccessibilityTree> {
         var used: [Int]
         var candidates: [Seen] = []
         var sawContent = false
+        /// The frontier being read leaves out elements the budget had no room
+        /// for, so that level cannot be complete whatever its reads say.
+        var clipped = false
     }
 
     func run(_ needle: String) throws -> Outcome {
@@ -107,13 +110,15 @@ struct LabelSearch<Tree: AccessibilityTree> {
         var frontier: [[Pending]] = roots.map { [Pending(node: $0.node, parent: nil, path: [])] }
 
         for level in 0... {
-            let (seen, complete) = try read(frontier, needle: needle, progress: &progress)
+            let (seen, readAll) = try read(frontier, needle: needle, progress: &progress)
+            let complete = readAll && !progress.clipped
+            progress.clipped = false
             if let decided = decide(seen, complete: complete, needle: needle, progress: progress) {
                 return decided
             }
             // Nothing below can be read once the budget has run out or the depth
             // cap is reached. A level that still has children is a truncation.
-            let (next, hidden) = try complete ? expand(seen, level: level) : ([], true)
+            let (next, hidden) = try complete ? expand(seen, level: level, progress: &progress) : ([], true)
             if hidden || next.allSatisfy(\.isEmpty) {
                 let ordered = progress.candidates.sorted { lhs, rhs in
                     lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.path.lexicographicallyPrecedes(rhs.path)
@@ -171,17 +176,37 @@ struct LabelSearch<Tree: AccessibilityTree> {
     }
 
     /// The next level, and whether the depth cap hid any of it.
-    private func expand(_ seen: [Seen], level: Int) throws -> (next: [[Pending]], hidden: Bool) {
+    ///
+    /// Bounded by what each root can still read: one more element than that is
+    /// all it takes to show the next level would be cut short, and asking for
+    /// the rest would only cost round trips — a window of 4,000 rows with 100
+    /// cells each would otherwise queue 400,000 elements to read under a thousand.
+    /// Anything left out marks the next level clipped: a cycle duplicate can be
+    /// skipped without spending budget, so a full frontier alone does not prove
+    /// the level will be cut short.
+    private func expand(
+        _ seen: [Seen], level: Int, progress: inout Progress
+    ) throws -> (next: [[Pending]], hidden: Bool) {
+        let limits = roots.indices.map { rank in
+            min(progress.remaining, (roots[rank].allowance ?? .max) - progress.used[rank]) + 1
+        }
         var next: [[Pending]] = roots.map { _ in [] }
         var hidden = false
         for item in seen {
-            if isCancelled() { throw CancellationError() }
-            let children = tree.children(item.node)
-            guard level < maxDepth else {
-                hidden = hidden || !children.isEmpty
+            guard next[item.rank].count < limits[item.rank] else {
+                progress.clipped = true
                 continue
             }
-            next[item.rank] += children.enumerated().map { index, child in
+            if isCancelled() { throw CancellationError() }
+            guard level < maxDepth else {
+                // One child anywhere is enough to say the cap hid something.
+                if !hidden { hidden = !tree.children(item.node).isEmpty }
+                continue
+            }
+            let children = tree.children(item.node)
+            let room = limits[item.rank] - next[item.rank].count
+            if children.count > room { progress.clipped = true }
+            next[item.rank] += children.prefix(room).enumerated().map { index, child in
                 Pending(node: child, parent: item.summary.id, path: item.path + [index])
             }
         }
