@@ -174,8 +174,10 @@ extension SimDriver {
                 return ActionResult(message: "\(message) \(describe(target.node))")
 
             case .longPress(let node, let duration):
-                guard duration.isFinite, duration > 0 else {
-                    throw LoupeError.failed("a long press needs a positive duration in seconds")
+                guard UIAction.isValidLongPress(duration) else {
+                    throw LoupeError.failed(
+                        "a long press needs a duration above 0 and at most "
+                            + "\(Int(UIAction.maximumLongPressDuration)) seconds, got \(duration)")
                 }
                 let target = try await locate(node, via: bridge)
                 let geometry = try await inputGeometry(via: bridge)

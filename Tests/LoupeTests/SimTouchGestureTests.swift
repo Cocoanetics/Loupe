@@ -49,12 +49,13 @@ extension SimGeometryTests {
         #expect(fixture.actions.value.isEmpty)
     }
 
-    @Test func longPressRefusesANonPositiveDurationBeforeTheBridge() async throws {
+    @Test(arguments: [0.0, -1, 150, .infinity])
+    func longPressRefusesAnOutOfRangeDurationBeforeTheBridge(_ duration: Double) async throws {
         let fixture = GeometryFixture()
         let bridge = fixture.bridge()
         defer { bridge.session.invalidateAndCancel() }
         await #expect(throws: LoupeError.self) {
-            _ = try await SimDriver().performViaBridge(.longPress(node: "control", duration: 0), via: bridge)
+            _ = try await SimDriver().performViaBridge(.longPress(node: "control", duration: duration), via: bridge)
         }
         #expect(fixture.paths.value.isEmpty)
     }

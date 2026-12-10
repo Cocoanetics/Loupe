@@ -37,6 +37,17 @@ import Testing
         #expect(actions == ["doubletap:w0/c0", "doubletap:w0/c0", "longpress:w0/c0@2.0"])
     }
 
+    @Test func simulatorRefusesAHoldPastTheRequestDeadline() async {
+        let driver = GestureDriver()
+        let outcome = await run(driver, #"app.cells["photo"].press(forDuration: 150)"#, on: Self.sim)
+        guard case .failed(let message) = outcome.result else {
+            Issue.record("expected press(forDuration: 150) to fail, got \(outcome.result)")
+            return
+        }
+        #expect(message.contains("at most 60 seconds"))
+        #expect(await driver.events == ["describe"])
+    }
+
     @Test func macDoubleTapNamesCursorDoubleClick() async {
         for call in ["doubleTap()", "doubleClick()"] {
             let driver = GestureDriver()

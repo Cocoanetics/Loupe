@@ -40,6 +40,10 @@ struct TouchGestureActionTests {
         #expect(step == "longpress:Row@2.0")
         #expect(try UIAction.parse(step: step).step == step)
         #expect(throws: LoupeError.self) { try UIAction.parse(step: "longpress:Row@0") }
+        // The runner holds the touch before it answers, so a hold must end well
+        // inside the host's 120 s request deadline.
+        #expect(throws: LoupeError.self) { try UIAction.parse(step: "longpress:Row@150") }
+        #expect(throws: Never.self) { try UIAction.parse(step: "longpress:Row@60") }
     }
 
     @Test("cursordoubleclick reads every coordinate space")

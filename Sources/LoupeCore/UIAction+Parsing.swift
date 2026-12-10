@@ -51,8 +51,10 @@ extension UIAction {
             // `longpress:Row@2` holds for two seconds; without `@seconds`, one.
             case "longpress":
                 let (node, duration) = splitSeconds(argument, default: 1)
-                guard duration.isFinite, duration > 0 else {
-                    throw LoupeError.failed("step '\(raw)' needs a positive duration, e.g. longpress:Row@2")
+                guard isValidLongPress(duration) else {
+                    throw LoupeError.failed(
+                        "step '\(raw)' needs a duration above 0 and at most "
+                            + "\(Int(maximumLongPressDuration)) seconds, e.g. longpress:Row@2")
                 }
                 return .longPress(node: node, duration: duration)
             default: return nil
@@ -185,6 +187,20 @@ extension UIAction {
             }
         }
         return (nodes, failures)
+    }
+}
+
+extension UIAction {
+    /// The longest hold a long press may ask for, in seconds.
+    ///
+    /// The simulator runner holds the touch before it answers, and the host
+    /// gives a `/act` request 120 s. A longer hold would fail the step while the
+    /// runner kept the touch down, still busy when the next request arrived.
+    public static let maximumLongPressDuration: Double = 60
+
+    /// Above zero and no longer than ``maximumLongPressDuration``.
+    public static func isValidLongPress(_ duration: Double) -> Bool {
+        duration.isFinite && duration > 0 && duration <= maximumLongPressDuration
     }
 }
 

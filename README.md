@@ -403,7 +403,8 @@ open menu's item before the menu bar's. Simulator and web targets refuse both.
 ### Double taps and long presses
 
 On a simulator, `doubletap:` and `longpress:` go through the UI-test runner at
-the element's centre; `longpress:` takes an optional `@seconds` (default 1):
+the element's centre; `longpress:` takes an optional `@seconds` (default 1, at
+most 60):
 
 ```bash
 loupe act sim:booted --step 'doubletap:Photo' --step 'longpress:Invoice 42@2'

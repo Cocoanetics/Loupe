@@ -177,8 +177,10 @@ extension ElementBox {
     /// UI-test runner. This is how iOS opens a context menu.
     func press(forDuration duration: Double) async throws -> ActionResult {
         let node = try await resolve()
-        guard duration.isFinite, duration > 0 else {
-            throw LoupeError.failed("press(forDuration:) needs a positive number of seconds")
+        guard UIAction.isValidLongPress(duration) else {
+            throw LoupeError.failed(
+                "press(forDuration:) needs a duration above 0 and at most "
+                    + "\(Int(UIAction.maximumLongPressDuration)) seconds, got \(duration)")
         }
         switch try LiveSession.underlyingTarget(of: app.target).surface {
             case .sim, .live:
