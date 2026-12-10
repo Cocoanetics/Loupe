@@ -84,6 +84,7 @@ extension XCUIModule {
         registerElementActivation(into: interpreter)
         registerElementTextEntry(into: interpreter)
         registerElementGestures(into: interpreter)
+        registerContextMenuGestures(into: interpreter)
         registerUnavailableGestures(into: interpreter)
     }
 
@@ -152,23 +153,6 @@ extension XCUIModule {
             } catch { throw Boxing.runtimeError(error) }
         }
 
-        // A context menu by AXShowMenu, pointer untouched; its items are then
-        // `app.menuItems`. cursorRightClick() is the visible fallback for an
-        // element that does not offer AXShowMenu.
-        let rightClicks: [(String, @Sendable (ElementBox) async throws -> ActionResult)] = [
-            ("rightClick()", { try await $0.rightClick() }),
-            ("cursorRightClick()", { try await $0.cursorRightClick() })
-        ]
-        for (spelling, perform) in rightClicks {
-            interpreter.bridges["func XCUIElement.\(spelling)"] = .method { receiver, _ in
-                let element = try Boxing.element(receiver, spelling)
-                do {
-                    _ = try await perform(element)
-                    return .void
-                } catch { throw Boxing.runtimeError(error) }
-            }
-        }
-
         // A swipe moves the content the way the finger goes, so swiping up
         // reveals what was below.
         let swipes: [String: (dx: Double, dy: Double)] = [
@@ -195,6 +179,25 @@ extension XCUIModule {
             } catch { throw Boxing.runtimeError(error) }
         }
 
+    }
+
+    private func registerContextMenuGestures(into interpreter: Interpreter) {
+        // A context menu by AXShowMenu, pointer untouched; its items are then
+        // `app.menuItems`. cursorRightClick() is the visible fallback for an
+        // element that does not offer AXShowMenu.
+        let rightClicks: [(String, @Sendable (ElementBox) async throws -> ActionResult)] = [
+            ("rightClick()", { try await $0.rightClick() }),
+            ("cursorRightClick()", { try await $0.cursorRightClick() })
+        ]
+        for (spelling, perform) in rightClicks {
+            interpreter.bridges["func XCUIElement.\(spelling)"] = .method { receiver, _ in
+                let element = try Boxing.element(receiver, spelling)
+                do {
+                    _ = try await perform(element)
+                    return .void
+                } catch { throw Boxing.runtimeError(error) }
+            }
+        }
     }
 
     private func registerUnavailableGestures(into interpreter: Interpreter) {
