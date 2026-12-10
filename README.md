@@ -381,6 +381,25 @@ it — the user's own app, doing something nobody asked for. Only normal windows
 would otherwise make every click look blocked. The pointer is moved and put back;
 focus stays where the click left it, because that is what a click does.
 
+### Context menus
+
+On macOS, `showmenu:` (alias `rightclick:`) opens an element's context menu with
+`AXShowMenu` — nothing moves on screen — and the open menu becomes describe root
+`cm`, listed ahead of the window, so its items can be pressed by name or by
+`cm/` id:
+
+```bash
+loupe act mac:MyApp --step 'showmenu:Invoice 42' --step 'press:Rename'
+```
+
+Pressing a menu item closes the menu; Loupe checks that it did, and closes a
+menu it opened when the command or script ends. An element that does not offer
+`AXShowMenu` is refused rather than clicked. `cursorrightclick:x,y` is the
+visible fallback: a real secondary click, with the same coordinate spaces and
+topmost-window check as `cursorclick:`. In a script the two are
+`rightClick()` and `cursorRightClick()`, and `app.menuItems["Rename"]` finds the
+open menu's item before the menu bar's. Simulator and web targets refuse both.
+
 ### Scrolling
 
 Two verbs, and the second is usually the one you want:

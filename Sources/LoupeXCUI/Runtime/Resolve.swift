@@ -50,6 +50,9 @@ extension QueryBox {
                     current = Self.deduped(current.flatMap(\.children))
             }
             current = try Self.narrow(current, by: stage.filters)
+            if stage.filters.contains(where: Self.isMenuItemsFilter) {
+                current = Self.openContextMenuFirst(current)
+            }
             if let selection = stage.selection {
                 // Narrowing to one node before the next stage descends is the
                 // whole point of carrying a selection.
@@ -66,6 +69,24 @@ extension QueryBox {
     private static func deduped(_ nodes: [UINode]) -> [UINode] {
         var seen = Set<String>()
         return nodes.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Describe root of the context menu open on a mac: target.
+    static let contextMenuRootID = "cm"
+
+    private static func isMenuItemsFilter(_ filter: QueryFilter) -> Bool {
+        if case .type(let type) = filter { return type.query == "menuItems" }
+        return false
+    }
+
+    /// After `rightClick()`, `app.menuItems["Copy"]` means the open menu's
+    /// "Copy", not the Edit menu's. Its items come first whatever the tree order
+    /// or match rank, and each group keeps its own order.
+    private static func openContextMenuFirst(_ nodes: [UINode]) -> [UINode] {
+        func inMenu(_ node: UINode) -> Bool {
+            node.id == contextMenuRootID || node.id.hasPrefix("\(contextMenuRootID)/")
+        }
+        return nodes.filter(inMenu) + nodes.filter { !inMenu($0) }
     }
 
     static func pick(_ selection: Selection, from candidates: [UINode]) -> UINode? {

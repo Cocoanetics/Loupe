@@ -84,6 +84,7 @@ extension XCUIModule {
         registerElementActivation(into: interpreter)
         registerElementTextEntry(into: interpreter)
         registerElementGestures(into: interpreter)
+        registerContextMenuGestures(into: interpreter)
         registerUnavailableGestures(into: interpreter)
     }
 
@@ -180,11 +181,29 @@ extension XCUIModule {
 
     }
 
+    private func registerContextMenuGestures(into interpreter: Interpreter) {
+        // A context menu by AXShowMenu, pointer untouched; its items are then
+        // `app.menuItems`. cursorRightClick() is the visible fallback for an
+        // element that does not offer AXShowMenu.
+        let rightClicks: [(String, @Sendable (ElementBox) async throws -> ActionResult)] = [
+            ("rightClick()", { try await $0.rightClick() }),
+            ("cursorRightClick()", { try await $0.cursorRightClick() })
+        ]
+        for (spelling, perform) in rightClicks {
+            interpreter.bridges["func XCUIElement.\(spelling)"] = .method { receiver, _ in
+                let element = try Boxing.element(receiver, spelling)
+                do {
+                    _ = try await perform(element)
+                    return .void
+                } catch { throw Boxing.runtimeError(error) }
+            }
+        }
+    }
+
     private func registerUnavailableGestures(into interpreter: Interpreter) {
         // Gestures the accessibility layer cannot express. Failing loudly beats
-        // a no-op that leaves the script convinced it opened a context menu.
+        // a no-op that leaves the script convinced the gesture happened.
         let unavailable: [(String, String)] = [
-            ("rightClick()", "context menus need a real secondary click, which Loupe cannot synthesize yet"),
             ("doubleTap()", "a double click cannot be expressed as an accessibility action"),
             ("doubleClick()", "a double click cannot be expressed as an accessibility action"),
             ("press(forDuration:)", "a timed press cannot be expressed as an accessibility action"),

@@ -65,8 +65,14 @@ public struct XCUIModule: BuiltinModule {
         fail on the error label instead of burning the timeout.
         """,
         """
-        rightClick(), doubleTap() and press(forDuration:) are unavailable — the \
-        accessibility layer has no way to express them.
+        rightClick() opens a context menu with AXShowMenu, on macOS only, and \
+        raises naming cursorRightClick() — a real, visible secondary click — when \
+        the element does not offer it. app.menuItems finds the open menu's items \
+        before the menu bar's.
+        """,
+        """
+        doubleTap() and press(forDuration:) are unavailable — the accessibility \
+        layer has no way to express them.
         """,
         """
         Element type queries that only exist on iOS (keyboards, pickerWheels, \
