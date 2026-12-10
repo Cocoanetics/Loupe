@@ -24,8 +24,9 @@ extension UIAction {
         if let action = try waitStep(kind: kind, argument: argument, raw: raw) { return action }
 
         throw LoupeError.failed(
-            "unknown step kind '\(kind)' — use open, launch, set, press, showmenu, click, "
-                + "cursorclick, cursorrightclick, type, key, scroll, eval or wait")
+            "unknown step kind '\(kind)' — use open, launch, set, press, doubletap, longpress, "
+                + "showmenu, click, cursorclick, cursorrightclick, cursordoubleclick, type, key, "
+                + "scroll, eval or wait")
     }
 
     /// Steps that name an element: `press:Login`, `set:Email=…`, `reveal:Footer`.
@@ -46,6 +47,14 @@ extension UIAction {
             // `rightclick:` names an element, so it means the menu that element
             // offers, not a pointer — the real click is `cursorrightclick:x,y`.
             case "showmenu", "rightclick": return .showMenu(node: argument)
+            case "doubletap", "doubleclick": return .doubleTap(node: argument)
+            // `longpress:Row@2` holds for two seconds; without `@seconds`, one.
+            case "longpress":
+                let (node, duration) = splitSeconds(argument, default: 1)
+                guard duration.isFinite, duration > 0 else {
+                    throw LoupeError.failed("step '\(raw)' needs a positive duration, e.g. longpress:Row@2")
+                }
+                return .longPress(node: node, duration: duration)
             default: return nil
         }
     }
@@ -59,6 +68,9 @@ extension UIAction {
             case "cursorrightclick":
                 let (point, space) = try clickPoint(argument: argument, raw: raw)
                 return .cursorRightClick(x: point.x, y: point.y, space: space)
+            case "cursordoubleclick":
+                let (point, space) = try clickPoint(argument: argument, raw: raw)
+                return .cursorDoubleClick(x: point.x, y: point.y, space: space)
             case "type": return .type(try EnvironmentInterpolation.expand(argument))
             case "key": return .key(argument)
             case "scroll":
@@ -147,9 +159,15 @@ extension UIAction {
     /// Only a trailing `@` followed by a number counts, so an email address or a
     /// handle in the selector itself stays part of the selector.
     private static func splitTimeout(_ argument: String) -> (body: String, timeout: Double) {
+        splitSeconds(argument, default: 10)
+    }
+
+    /// Peel an optional trailing `@seconds` off an argument, the same way for
+    /// every step that takes one.
+    private static func splitSeconds(_ argument: String, default fallback: Double) -> (String, Double) {
         guard let atSign = argument.lastIndex(of: "@"),
             let seconds = Double(argument[argument.index(after: atSign)...])
-        else { return (argument, 10.0) }
+        else { return (argument, fallback) }
         return (String(argument[argument.startIndex..<atSign]), seconds)
     }
 
@@ -184,6 +202,10 @@ extension UIAction {
             case .showMenu(let node): return "showmenu:\(node)"
             case .cursorRightClick(let x, let y, let space):
                 return "cursorrightclick:\(space.stepPrefix)\(x),\(y)"
+            case .doubleTap(let node): return "doubletap:\(node)"
+            case .longPress(let node, let duration): return "longpress:\(node)@\(duration)"
+            case .cursorDoubleClick(let x, let y, let space):
+                return "cursordoubleclick:\(space.stepPrefix)\(x),\(y)"
             case .type(let text): return "type:\(text)"
             // The text form has no slot for the native token. Live-session
             // encoding carries it; this spelling addresses the latest describe.
