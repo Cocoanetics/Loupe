@@ -30,6 +30,11 @@ extension UIDriver {
 
     /// Resolve a node handle or a human description ("Save", "#submit") to a
     /// concrete node, re-describing so the handle is fresh.
+    ///
+    /// The first exact match in describe order wins. The Mac driver acts on
+    /// names through its own breadth-first search instead (nearest match wins,
+    /// equally near matches are an error) and comes here only for callers that
+    /// need a whole node, frame included.
     public func resolve(_ needle: String, options: DescribeOptions = .init(maxDepth: 32, interestingOnly: false))
         async throws -> UINode {
         let roots = try await describe(options)
@@ -42,19 +47,6 @@ extension UIDriver {
         // is the worst outcome this tool can produce — `press "de"` activating
         // Delete Account reads exactly like success. Naming the candidates costs
         // one round trip and leaves the choice where it belongs.
-        let candidates = all.filter { $0.matches(needle) }
-        guard candidates.isEmpty else {
-            let listed = candidates.prefix(6).map { node -> String in
-                let name = node.label ?? node.value ?? node.id
-                let identifier = node.identifier.map { " #\($0)" } ?? ""
-                return "\(node.role) \"\(name)\"\(identifier) → \(node.id)"
-            }
-            throw LoupeError.nodeNotFound(
-                "\(needle) — nothing matches that exactly. \(candidates.count) element(s) contain "
-                    + "it:\n    " + listed.joined(separator: "\n    ")
-                    + (candidates.count > 6 ? "\n    …" : "")
-                    + "\n  Name one exactly, or use its handle.")
-        }
-        throw LoupeError.nodeNotFound(needle)
+        throw LoupeError.nearMisses(needle, candidates: all.filter { $0.matches(needle) })
     }
 }

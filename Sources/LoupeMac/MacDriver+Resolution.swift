@@ -8,11 +8,16 @@ extension MacDriver {
 
     /// Map a caller's handle to a live element.
     ///
-    /// Three chances, cheapest first: the cache from the last describe, then the
-    /// id read as a path (which survives a stale cache, because ids are built
-    /// from raw child indices), then a full re-describe through
-    /// ``UIDriver/resolve(_:options:)`` so that human descriptions like "Save"
-    /// work too.
+    /// Cheapest first: the cache from the last describe, then the id read as a
+    /// path (which survives a stale cache, because ids are built from raw child
+    /// indices), then a breadth-first ``LabelSearch`` so that human descriptions
+    /// like "Save" work too. That search stops at the shallowest level holding an
+    /// exact match, so an alert's OK is found without walking the thumbnail grid
+    /// beside it; two equally near matches are an error, not first-wins.
+    ///
+    /// The full re-describe through ``UIDriver/resolve(_:options:)`` is kept for
+    /// one case only: a tree with nothing addressable in it yet, which is how a
+    /// Chromium app looks before its tree is woken.
     func resolveElement(_ needle: String) async throws -> (id: String, element: AXUIElement) {
         try ensureResolved()
         if let cached = nodeIndex[needle] { return (needle, cached) }
@@ -20,6 +25,7 @@ extension MacDriver {
             nodeIndex[needle] = walked
             return (needle, walked)
         }
+        if let found = try await findElement(named: needle) { return found }
         let node = try await resolve(needle)
         guard let element = nodeIndex[node.id] else { throw LoupeError.nodeNotFound(needle) }
         return (node.id, element)
