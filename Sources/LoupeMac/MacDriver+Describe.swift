@@ -8,10 +8,12 @@ extension MacDriver {
     /// Cap on how much tree one `describe` may materialize. A runaway hierarchy
     /// (a big outline view, a table with thousands of rows) would otherwise cost
     /// minutes of accessibility IPC and produce a result no agent can read.
-    private static let nodeBudget = 5000
+    nonisolated static let nodeBudget = 5000
+    /// How deep resolving a name looks, matching ``UIDriver/resolve(_:options:)``.
+    nonisolated static let resolutionDepth = 32
     /// Values longer than this are truncated: a text area can hold a whole
     /// document, and dumping it into a tree listing helps nobody.
-    private static let valueLimit = 400
+    nonisolated private static let valueLimit = 400
 
     /// Walk the accessibility tree of the window, plus the application's menu
     /// bar, and a context menu while one is open.
@@ -35,23 +37,7 @@ extension MacDriver {
     }
 
     private func describeNow(_ options: DescribeOptions) async throws -> [UINode] {
-        try requireResolved()
-        // A locked screen strips window *contents* from the accessibility tree while
-        // leaving the application element and its menu bar, so the result looks like
-        // a healthy tree for an app that renders nothing. That reads as an app bug
-        // and costs a long detour; say what is actually going on.
-        if isScreenLocked() {
-            throw LoupeError.failed(
-                """
-                cannot read the element tree while the screen is locked — macOS leaves the \
-                application and its menu bar visible but removes window contents, so any tree \
-                returned here would be misleadingly empty.
-                  Actions (press, setValue, launch) still work; only reading window contents \
-                and capturing do not.
-                  Unlock the Mac and retry, or use a sim: or web: target.
-                """)
-        }
-        try ensureResolved()
+        try prepareToReadTree()
 
         // A Chromium shell builds its accessibility tree only after something
         // asks. The switch is thrown when the app is resolved, but building is
@@ -83,6 +69,28 @@ extension MacDriver {
             }
         }
         return roots
+    }
+
+    /// What every read of the tree checks first: a resolved target, an
+    /// unlocked screen, and an application and window that still exist.
+    func prepareToReadTree() throws {
+        try requireResolved()
+        // A locked screen strips window *contents* from the accessibility tree while
+        // leaving the application element and its menu bar, so the result looks like
+        // a healthy tree for an app that renders nothing. That reads as an app bug
+        // and costs a long detour; say what is actually going on.
+        if isScreenLocked() {
+            throw LoupeError.failed(
+                """
+                cannot read the element tree while the screen is locked — macOS leaves the \
+                application and its menu bar visible but removes window contents, so any tree \
+                returned here would be misleadingly empty.
+                  Actions (press, setValue, launch) still work; only reading window contents \
+                and capturing do not.
+                  Unlock the Mac and retry, or use a sim: or web: target.
+                """)
+        }
+        try ensureResolved()
     }
 
     /// Longest to wait for a Chromium tree to appear. Generous because the cost
@@ -283,9 +291,9 @@ extension MacDriver {
                 id = rootID
                 isRoot = true
             case .child(let parent, let index):
-                // Built from the *raw* child index, not the filtered one, so the id
-                // stays a re-walkable path even when interestingOnly drops nodes.
-                id = "\(parent)/\(RoleMap.idTag(for: role))\(index)"
+                // From the *raw* child index, so the id stays a re-walkable path
+                // even when interestingOnly drops nodes.
+                id = Self.childID(parent: parent, axRole: axRole, index: index)
                 isRoot = false
         }
         nodeIndex[id] = element
@@ -350,10 +358,36 @@ extension MacDriver {
     }
 
     private func attributes(of element: AXUIElement, axRole: String) -> Attributes {
-        let title = AXAPI.string(element, kAXTitleAttribute)
-        let describedBy = AXAPI.string(element, kAXDescriptionAttribute)
-        let rawValue = AXAPI.scalarDescription(element, kAXValueAttribute)
-        let value = rawValue.map(Self.truncate)
+        let value = AXAPI.scalarDescription(element, kAXValueAttribute).map(Self.truncate)
+        return Attributes(
+            label: Self.label(
+                title: AXAPI.string(element, kAXTitleAttribute),
+                description: AXAPI.string(element, kAXDescriptionAttribute),
+                value: value,
+                roleDescription: AXAPI.string(element, kAXRoleDescriptionAttribute),
+                axRole: axRole),
+            value: value,
+            identifier: Self.identifier(of: element),
+            actions: AXAPI.actions(element))
+    }
+
+    /// The id of an element's `index`th raw child.
+    ///
+    /// Built from the *raw* child index, not a filtered one, so the id stays a
+    /// re-walkable path for ``element(atPath:)``. Shared by the describe walk and
+    /// the label search, so the two cannot print different handles for one element.
+    nonisolated static func childID(parent: String, axRole: String, index: Int) -> String {
+        "\(parent)/\(RoleMap.idTag(for: RoleMap.normalize(axRole)))\(index)"
+    }
+
+    /// An element's human name, from what it says about itself. `value` is
+    /// expected already truncated.
+    ///
+    /// Shared by the describe walk and the label search, so "the label" means the
+    /// same thing to `describe` and to `press`.
+    nonisolated static func label(
+        title: String?, description: String?, value: String?, roleDescription: String?, axRole: String
+    ) -> String? {
         // A static text's whole content lives in AXValue, so fall back to it —
         // otherwise every label in the tree would come back nameless.
         //
@@ -363,18 +397,10 @@ extension MacDriver {
         // caller off to coordinates for a control that could simply be named. It is
         // skipped when it merely repeats the role, which would label every button in
         // the tree "button".
-        let roleDescription = AXAPI.string(element, kAXRoleDescriptionAttribute)
-        let specificRoleDescription: String? = {
-            guard let roleDescription, !roleDescription.isEmpty else { return nil }
-            let plain = axRole.replacingOccurrences(of: "AX", with: "").lowercased()
-            return roleDescription.lowercased() == plain ? nil : roleDescription
-        }()
-
-        return Attributes(
-            label: title ?? describedBy ?? value ?? specificRoleDescription,
-            value: value,
-            identifier: Self.identifier(of: element),
-            actions: AXAPI.actions(element))
+        if let name = title ?? description ?? value { return name }
+        guard let roleDescription, !roleDescription.isEmpty else { return nil }
+        let plain = axRole.replacingOccurrences(of: "AX", with: "").lowercased()
+        return roleDescription.lowercased() == plain ? nil : roleDescription
     }
 
     /// Keep matching nodes *and* their ancestors, so the result still shows where
@@ -391,7 +417,7 @@ extension MacDriver {
         return copy
     }
 
-    static func truncate(_ text: String) -> String {
+    nonisolated static func truncate(_ text: String) -> String {
         guard text.count > valueLimit else { return text }
         return String(text.prefix(valueLimit)) + "… (+\(text.count - valueLimit) more characters)"
     }
