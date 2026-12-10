@@ -192,6 +192,7 @@ extension LiveSession {
         var text: String?
         var x: Double?
         var y: Double?
+        /// Seconds: a wait's timeout, or how long a `longPress` holds.
         var timeout: Double?
         /// Opaque native-object token for `typeInto`. Absent for every other verb
         /// and for a path-only type. Not an element value.
@@ -204,9 +205,14 @@ extension LiveSession {
                 // flags on press/cursorclick: an older server decodes an unknown
                 // kind to nil and refuses it, where a flag it did not know would be
                 // dropped and run a press or a left click instead.
-                case .press(let target), .scrollTo(let target), .showMenu(let target):
+                case .press(let target), .scrollTo(let target), .showMenu(let target),
+                    .doubleTap(let target):
                     kind = Self.nodeVerbName(for: action)
                     node = target
+                case .longPress(let target, let seconds):
+                    kind = "longPress"
+                    node = target
+                    timeout = seconds
                 case .setValue(let target, let value):
                     kind = "setValue"
                     node = target
@@ -221,7 +227,8 @@ extension LiveSession {
                     text = value
                     nativeIdentity = identity
                 case .click(let pointX, let pointY, let space, _),
-                    .cursorRightClick(let pointX, let pointY, let space):
+                    .cursorRightClick(let pointX, let pointY, let space),
+                    .cursorDoubleClick(let pointX, let pointY, let space):
                     kind = Self.pointerVerbName(for: action)
                     x = pointX
                     y = pointY
@@ -255,6 +262,7 @@ extension LiveSession {
                 case .press: return "press"
                 case .scrollTo: return "scrollto"
                 case .showMenu: return "showMenu"
+                case .doubleTap: return "doubleTap"
                 default: return ""
             }
         }
@@ -264,6 +272,7 @@ extension LiveSession {
             switch action {
                 case .click(_, _, _, let viaCursor): return viaCursor ? "cursorclick" : "click"
                 case .cursorRightClick: return "cursorRightClick"
+                case .cursorDoubleClick: return "cursorDoubleClick"
                 default: return ""
             }
         }
@@ -309,6 +318,15 @@ extension LiveSession {
                     return .cursorRightClick(
                         x: x, y: y,
                         space: text.flatMap { CoordinateSpace(rawValue: $0) } ?? .windowPoints)
+                case "cursorDoubleClick":
+                    guard let x, let y else { return nil }
+                    return .cursorDoubleClick(
+                        x: x, y: y,
+                        space: text.flatMap { CoordinateSpace(rawValue: $0) } ?? .windowPoints)
+                case "doubleTap": return node.map { .doubleTap(node: $0) }
+                case "longPress":
+                    guard let node, let timeout else { return nil }
+                    return .longPress(node: node, duration: timeout)
                 case "type": return text.map { .type($0) }
                 case "key": return text.map { .key($0) }
                 case "scroll":

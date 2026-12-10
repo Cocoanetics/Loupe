@@ -211,8 +211,14 @@ mean a fresh page load, throwing away the state the script just navigated to.
   finds its items before the menu bar's; `tap()` on one presses it and checks
   that the menu closed, and a menu the script opened is closed when the script
   ends or fails. Simulator and web targets refuse both calls with a hint.
-- `doubleTap()` and `press(forDuration:)` raise rather than no-op — the
-  accessibility layer cannot express them.
+- `doubleTap()` (and `doubleClick()`) and `press(forDuration:)` work on
+  simulator targets, through the UI-test runner, at the element's centre. On
+  macOS `doubleTap()` raises an error naming `cursorDoubleClick()`, a Loupe
+  addition that makes a real double click at the element's centre — visible to
+  the user, and refused when another window covers it, like `cursorClick()`.
+  `press(forDuration:)` raises on macOS: there is no accessibility action for a
+  timed press. Web targets refuse all three. `press(forDuration:thenDragTo:)`,
+  `twoFingerTap()`, `pinch` and `rotate` still raise everywhere.
 - iOS-only queries (`keyboards`, `pickerWheels`, `statusBars`, `touchBars`) say
   why they cannot be satisfied instead of quietly matching nothing.
 - `isSelected` reports focus and `isHittable` reports a non-empty enabled frame;

@@ -15,8 +15,8 @@ extension MacDriver {
                 return try await performContextMenuAction(action)
             case .setValue(let node, let value):
                 return try await setValue(node, to: value)
-            case .click(let x, let y, let space, let viaCursor):
-                return try click(x: x, y: y, space: space, viaCursor: viaCursor)
+            case .click, .doubleTap, .longPress, .cursorDoubleClick:
+                return try performPointerAction(action)
             case .type(let text):
                 return try await type(text)
             case .typeInto(let node, let text, let nativeIdentity):
@@ -67,6 +67,34 @@ extension MacDriver {
                 // itself and only forwards what is left.
                 throw LoupeError.unsupported("\(action) is not an application-level action")
         }
+    }
+
+    /// Clicks, double taps and long presses. Neither of the last two has an
+    /// accessibility action, so a double click is only ever the real one the
+    /// caller asked for by name, and a timed press is refused outright.
+    private func performPointerAction(_ action: UIAction) throws -> ActionResult {
+        switch action {
+            case .click(let x, let y, let space, let viaCursor):
+                return try click(x: x, y: y, space: space, viaCursor: viaCursor)
+            case .cursorDoubleClick(let x, let y, let space):
+                return try doubleClick(x: x, y: y, space: space)
+            case .doubleTap(let node):
+                throw LoupeError.unsupported(Self.doubleTapRefusal(node))
+            case .longPress(let node, _):
+                throw LoupeError.unsupported(
+                    "\(action.step) — a timed press on '\(node)' has no meaning on macOS: there is no "
+                        + "accessibility action for it, and holding the mouse button down is not what "
+                        + "macOS apps respond to. For a context menu use showmenu:<element>.")
+            default:
+                throw LoupeError.unsupported("\(action) is not a pointer action")
+        }
+    }
+
+    /// Why `doubletap:` is refused here, and the opt-in that does what was meant.
+    nonisolated static func doubleTapRefusal(_ node: String) -> String {
+        "a double click on '\(node)' cannot be expressed as an accessibility action. "
+            + "cursorDoubleClick() in a script, or cursordoubleclick:x,y as a step, sends a real "
+            + "double click at a point — visible to the user, and it needs the window unobscured."
     }
 
     // MARK: - Press

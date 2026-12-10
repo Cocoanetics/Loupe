@@ -180,6 +180,16 @@ public enum UIAction: Sendable {
     case showMenu(node: String)
     /// macOS: a **real** secondary click, with the same rules as a `cursorclick`.
     case cursorRightClick(x: Double, y: Double, space: CoordinateSpace)
+    /// Simulator: a double tap on an element. macOS refuses it — a double
+    /// click is a real, visible pointer action there, and ``cursorDoubleClick(x:y:space:)``
+    /// is how a caller opts into one.
+    case doubleTap(node: String)
+    /// Simulator: touch an element and hold it for `duration` seconds, which is
+    /// how iOS opens a context menu. Refused on macOS and the web.
+    case longPress(node: String, duration: Double)
+    /// macOS: a **real** double click (click state 2), with the same rules as a
+    /// `cursorclick`.
+    case cursorDoubleClick(x: Double, y: Double, space: CoordinateSpace)
     /// Type into whatever currently has focus.
     case type(String)
     /// macOS: type only while `nativeIdentity`, when set, is still the focused

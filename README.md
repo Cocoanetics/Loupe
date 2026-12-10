@@ -400,6 +400,21 @@ topmost-window check as `cursorclick:`. In a script the two are
 `rightClick()` and `cursorRightClick()`, and `app.menuItems["Rename"]` finds the
 open menu's item before the menu bar's. Simulator and web targets refuse both.
 
+### Double taps and long presses
+
+On a simulator, `doubletap:` and `longpress:` go through the UI-test runner at
+the element's centre; `longpress:` takes an optional `@seconds` (default 1, at
+most 60):
+
+```bash
+loupe act sim:booted --step 'doubletap:Photo' --step 'longpress:Invoice 42@2'
+```
+
+macOS has no accessibility action for either. `doubletap:` is refused there and
+names `cursordoubleclick:x,y`, a real double click with the same coordinate
+spaces and topmost-window check as `cursorclick:`; `longpress:` is refused. In a
+script these are `doubleTap()`, `press(forDuration:)` and `cursorDoubleClick()`.
+
 ### Scrolling
 
 Two verbs, and the second is usually the one you want:

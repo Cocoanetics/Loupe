@@ -183,6 +183,7 @@ struct DivergenceTests {
         #expect(all.contains("tap() and click()"))
         #expect(all.contains("launchEnvironment"))
         #expect(all.contains("orFailure"))
+        #expect(all.contains("cursorDoubleClick()"))
     }
 }
 

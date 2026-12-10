@@ -163,6 +163,30 @@ extension SimDriver {
                 let message = try await scroll(dx: dx, dy: dy, origin: origin, geometry: geometry, via: bridge)
                 return ActionResult(message: message + (target.map { " on \(describe($0.node))" } ?? ""))
 
+            // The runner already implements both kinds, so neither needs a
+            // protocol bump or a capability of its own.
+            case .doubleTap(let node):
+                let target = try await locate(node, via: bridge)
+                let geometry = try await inputGeometry(via: bridge)
+                try requireVisible(target.point, in: geometry)
+                let message = try await deliver(geometry, via: bridge,
+                    kind: "doubleTap", extra: ["x": target.point.x, "y": target.point.y])
+                return ActionResult(message: "\(message) \(describe(target.node))")
+
+            case .longPress(let node, let duration):
+                guard UIAction.isValidLongPress(duration) else {
+                    throw LoupeError.failed(
+                        "a long press needs a duration above 0 and at most "
+                            + "\(Int(UIAction.maximumLongPressDuration)) seconds, got \(duration)")
+                }
+                let target = try await locate(node, via: bridge)
+                let geometry = try await inputGeometry(via: bridge)
+                try requireVisible(target.point, in: geometry)
+                let message = try await deliver(geometry, via: bridge,
+                    kind: "longPress",
+                    extra: ["x": target.point.x, "y": target.point.y, "duration": duration])
+                return ActionResult(message: "\(message) on \(describe(target.node))")
+
             case .scrollTo(let node):
                 let target = try await locate(node, via: bridge)
                 let geometry = try await inputGeometry(via: bridge)

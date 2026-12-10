@@ -148,6 +148,74 @@ extension ElementBox {
             .cursorRightClick(x: frame.centerX, y: frame.centerY, space: .screenPoints))
     }
 
+    /// XCUI's `doubleTap()` and `doubleClick()`: a double tap through the
+    /// simulator's UI-test runner.
+    ///
+    /// On macOS there is no accessibility action for a double click, and a real
+    /// one is visible to the user, so it is refused in favour of the opt-in
+    /// `cursorDoubleClick()` rather than sent behind the caller's back.
+    func doubleTap(_ name: String) async throws -> ActionResult {
+        let node = try await resolve()
+        switch try LiveSession.underlyingTarget(of: app.target).surface {
+            case .sim, .live:
+                // A session's own driver decides for itself.
+                return try await run(.doubleTap(node: node.id))
+            case .mac:
+                throw LoupeError.unsupported(
+                    "\(name) on \(description) cannot be expressed as an accessibility action on macOS. "
+                        + "Use cursorDoubleClick() for a real double click at its centre — visible to "
+                        + "the user, and it needs the window unobscured.")
+            case .web:
+                throw LoupeError.unsupported(
+                    "\(name) is not synthesized on web pages. A page's own `dblclick` handler can be "
+                        + "reached with `loupe act --eval`, dispatching a MouseEvent('dblclick') on the "
+                        + "element.")
+        }
+    }
+
+    /// XCUI's `press(forDuration:)`: touch and hold, through the simulator's
+    /// UI-test runner. This is how iOS opens a context menu.
+    func press(forDuration duration: Double) async throws -> ActionResult {
+        let node = try await resolve()
+        guard UIAction.isValidLongPress(duration) else {
+            throw LoupeError.failed(
+                "press(forDuration:) needs a duration above 0 and at most "
+                    + "\(Int(UIAction.maximumLongPressDuration)) seconds, got \(duration)")
+        }
+        switch try LiveSession.underlyingTarget(of: app.target).surface {
+            case .sim, .live:
+                return try await run(.longPress(node: node.id, duration: duration))
+            case .mac:
+                throw LoupeError.unsupported(
+                    "press(forDuration:) has no meaning on macOS: there is no accessibility action for a "
+                        + "timed press. For a context menu use rightClick().")
+            case .web:
+                throw LoupeError.unsupported("press(forDuration:) is not synthesized on web pages.")
+        }
+    }
+
+    /// A real double click at the element's centre — the macOS answer to
+    /// `doubleTap()`, opt-in because the user sees it.
+    func cursorDoubleClick() async throws -> ActionResult {
+        let node = try await resolve()
+        switch try LiveSession.underlyingTarget(of: app.target).surface {
+            case .mac, .live:
+                break
+            case .sim:
+                throw LoupeError.unsupported(
+                    "cursorDoubleClick() is a macOS pointer action. On a simulator use doubleTap().")
+            case .web:
+                throw LoupeError.unsupported(
+                    "cursorDoubleClick() is a macOS pointer action. A page's own `dblclick` handler can "
+                        + "be reached with `loupe act --eval`.")
+        }
+        guard let frame = node.frame, !frame.isEmpty else {
+            throw LoupeError.failed("\(description) has no frame to double-click")
+        }
+        return try await run(
+            .cursorDoubleClick(x: frame.centerX, y: frame.centerY, space: .screenPoints))
+    }
+
     /// Context menus exist on macOS only; say what to do elsewhere before the
     /// driver refuses with a step-shaped message.
     private func requireContextMenuSurface(_ name: String) throws {
@@ -158,7 +226,7 @@ extension ElementBox {
             case .sim:
                 throw LoupeError.unsupported(
                     "\(name) opens macOS context menus only. On iOS a context menu opens with a long "
-                        + "press, which a script cannot synthesize.")
+                        + "press: use press(forDuration: 1) on the element.")
             case .web:
                 throw LoupeError.unsupported(
                     "\(name) opens macOS context menus only. A page's own `contextmenu` handler can be "
