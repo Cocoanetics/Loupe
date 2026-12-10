@@ -1,0 +1,238 @@
+import ApplicationServices
+import Foundation
+import LoupeCore
+
+/// The part of the accessibility API a label search reads.
+///
+/// A seam, so the search can run against a fake tree in tests: the counts of
+/// these calls stand in for accessibility round trips, which is the cost that
+/// matters and the one no unit test can otherwise see.
+protocol AccessibilityTree {
+    associatedtype Node
+    /// Cycle guard: two handles to one element must produce equal keys.
+    associatedtype Key: Hashable
+    func key(_ node: Node) -> Key
+    func string(_ node: Node, _ attribute: String) -> String?
+    func scalarDescription(_ node: Node, _ attribute: String) -> String?
+    func children(_ node: Node) -> [Node]
+}
+
+/// The live tree, one IPC round trip per call.
+struct LiveAXTree: AccessibilityTree {
+    func key(_ node: AXUIElement) -> AXKey { AXKey(node) }
+    func string(_ node: AXUIElement, _ attribute: String) -> String? { AXAPI.string(node, attribute) }
+    func scalarDescription(_ node: AXUIElement, _ attribute: String) -> String? {
+        AXAPI.scalarDescription(node, attribute)
+    }
+    func children(_ node: AXUIElement) -> [AXUIElement] { AXAPI.children(node) }
+}
+
+/// Find the element a name refers to, reading as little of the tree as it can.
+///
+/// The rule: **the nearest exact match wins, and two equally near ones are an
+/// error.** Depth is raw levels below a root (`w0/g2/b5` is level 2). Within a
+/// level an identifier match beats a label match; if the winning kind matches
+/// more than once in one root, that is ambiguous. At the same level the roots
+/// rank in the order given — context menu, window, menu bar — so `press "Save"`
+/// still means the toolbar button over File › Save. A substring match never
+/// resolves anything; it is only collected for the "nothing matches" error.
+///
+/// Breadth-first, one level at a time across every root, deciding only once a
+/// level has been read *completely*. Nothing deeper can change a decision made
+/// at a complete level, so stopping there gives the same answer a full walk
+/// would. That is what makes an early stop safe — and why a level the budget
+/// cut short decides nothing: an unread sibling could be the duplicate, so the
+/// search reports the truncation instead of acting.
+///
+/// Reads per element are the few that matching needs — role, title, value,
+/// identifier, and description, role description and DOM id only as fallbacks —
+/// against about fourteen for a describe. Children are asked for only when the
+/// search moves a level down.
+struct LabelSearch<Tree: AccessibilityTree> {
+    struct Root {
+        let id: String
+        let node: Tree.Node
+        /// Most elements this root may use, on top of the shared budget.
+        var allowance: Int?
+    }
+
+    enum Outcome {
+        case found(id: String, node: Tree.Node)
+        /// The winning kind of match occurs more than once, at one level of one root.
+        case ambiguous([UINode])
+        /// Exact matches at a level the budget did not finish, so there is no
+        /// telling whether one of them is the only one.
+        case unproven([UINode], visited: Int)
+        /// No exact match. Candidates are substring matches in describe order.
+        /// `truncated` says the search did not see the whole tree, and
+        /// `sawContent` whether it saw anything a caller could name at all.
+        case noExactMatch(candidates: [UINode], truncated: Bool, visited: Int, sawContent: Bool)
+    }
+
+    let tree: Tree
+    let roots: [Root]
+    var budget = MacDriver.nodeBudget
+    var maxDepth = MacDriver.resolutionDepth
+    /// Checked before every element, so a search its caller has stopped waiting
+    /// for stops driving the app within one element.
+    var isCancelled: () -> Bool = { Task.isCancelled }
+
+    /// One element read at the current level.
+    private struct Seen {
+        let node: Tree.Node
+        let rank: Int
+        let path: [Int]
+        let summary: UINode
+    }
+
+    /// An element waiting to be read: its parent's id and its raw index.
+    private struct Pending {
+        let node: Tree.Node
+        let parent: String?
+        let path: [Int]
+    }
+
+    func run(_ needle: String) throws -> Outcome {
+        var visited = Set<Tree.Key>()
+        var remaining = budget
+        var used = [Int](repeating: 0, count: roots.count)
+        var candidates: [(rank: Int, path: [Int], node: UINode)] = []
+        var sawContent = false
+        var frontier: [[Pending]] = roots.map { [Pending(node: $0.node, parent: nil, path: [])] }
+
+        for level in 0... {
+            var seen: [Seen] = []
+            var complete = true
+            for (rank, root) in roots.enumerated() {
+                for pending in frontier[rank] {
+                    if isCancelled() { throw CancellationError() }
+                    guard remaining > 0, used[rank] < (root.allowance ?? .max) else {
+                        complete = false
+                        break
+                    }
+                    guard visited.insert(tree.key(pending.node)).inserted else { continue }
+                    remaining -= 1
+                    used[rank] += 1
+                    let summary = read(pending, rootID: root.id)
+                    if summary.role != "window", summary.label != nil || summary.identifier != nil {
+                        sawContent = true
+                    }
+                    if summary.matches(needle) { candidates.append((rank, pending.path, summary)) }
+                    seen.append(Seen(node: pending.node, rank: rank, path: pending.path, summary: summary))
+                }
+            }
+
+            let byIdentifier = seen.filter { $0.summary.identifier == needle }
+            let exact = byIdentifier.isEmpty ? seen.filter { $0.summary.label == needle } : byIdentifier
+            if let best = exact.first {
+                guard complete else { return .unproven(exact.map(\.summary), visited: budget - remaining) }
+                let winners = exact.filter { $0.rank == best.rank }
+                guard winners.count == 1 else { return .ambiguous(winners.map(\.summary)) }
+                return .found(id: best.summary.id, node: best.node)
+            }
+
+            // Nothing below can be read: either the budget ran out or the depth
+            // cap is reached. A level that still has children is a truncation.
+            var next: [[Pending]] = roots.map { _ in [] }
+            var hidden = !complete
+            if complete {
+                for item in seen {
+                    if isCancelled() { throw CancellationError() }
+                    let children = tree.children(item.node)
+                    guard level < maxDepth else {
+                        if !children.isEmpty { hidden = true }
+                        continue
+                    }
+                    next[item.rank] += children.enumerated().map { index, child in
+                        Pending(node: child, parent: item.summary.id, path: item.path + [index])
+                    }
+                }
+            }
+            if hidden || next.allSatisfy(\.isEmpty) {
+                let ordered = candidates.sorted { lhs, rhs in
+                    lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.path.lexicographicallyPrecedes(rhs.path)
+                }
+                return .noExactMatch(
+                    candidates: ordered.map(\.node), truncated: hidden, visited: budget - remaining,
+                    sawContent: sawContent)
+            }
+            frontier = next
+        }
+        preconditionFailure("unreachable: the loop above only ends by returning")
+    }
+
+    /// What matching needs to know about one element, and no more.
+    private func read(_ pending: Pending, rootID: String) -> UINode {
+        let node = pending.node
+        let axRole = tree.string(node, kAXRoleAttribute) ?? kAXUnknownRole
+        let id = pending.parent.map { MacDriver.childID(parent: $0, axRole: axRole, index: pending.path.last ?? 0) }
+            ?? rootID
+        let title = tree.string(node, kAXTitleAttribute)
+        let description = title == nil ? tree.string(node, kAXDescriptionAttribute) : nil
+        let value = tree.scalarDescription(node, kAXValueAttribute).map(MacDriver.truncate)
+        let roleDescription =
+            title == nil && description == nil && value == nil
+            ? tree.string(node, kAXRoleDescriptionAttribute) : nil
+        let identifier = tree.string(node, kAXIdentifierAttribute) ?? tree.string(node, "AXDOMIdentifier")
+        return UINode(
+            id: id, role: RoleMap.normalize(axRole),
+            label: MacDriver.label(
+                title: title, description: description, value: value, roleDescription: roleDescription,
+                axRole: axRole),
+            value: value, identifier: identifier)
+    }
+}
+
+extension MacDriver {
+    /// Resolve a name by a breadth-first ``LabelSearch`` of the context menu,
+    /// window and menu bar, without the full describe that
+    /// ``UIDriver/resolve(_:options:)`` pays for.
+    ///
+    /// Returns nil only when the search saw nothing addressable and a Chromium
+    /// tree has not been woken yet: the caller then falls back to the describe
+    /// path, which owns the wake-and-poll.
+    func findElement(named needle: String) async throws -> (id: String, element: AXUIElement)? {
+        try await Deadline.run(seconds: 30, "finding '\(needle)' in this window") { [self] in
+            try await findElementNow(named: needle)
+        }.value
+    }
+
+    /// Wrapped where it is produced: an `AXUIElement` is not `Sendable`, and
+    /// this is the one value that crosses back out of the deadline's task.
+    private func findElementNow(named needle: String) throws -> Unchecked<(id: String, element: AXUIElement)?> {
+        try prepareToReadTree()
+        var roots: [LabelSearch<LiveAXTree>.Root] = []
+        if let menu = openContextMenu() { roots.append(.init(id: contextMenuRootID, node: menu)) }
+        if let window = windowElement { roots.append(.init(id: windowRootID, node: window)) }
+        if let application = applicationElement,
+            let menuBar = AXAPI.element(application, kAXMenuBarAttribute) {
+            // The same share a describe gives it: half, so a wide menu bar never
+            // starves the window.
+            roots.append(.init(id: menuRootID, node: menuBar, allowance: Self.nodeBudget / 2))
+        }
+
+        switch try LabelSearch(tree: LiveAXTree(), roots: roots).run(needle) {
+            case .found(let id, let element):
+                // Only the winner is cached. The rest of the cache, and the
+                // native-identity tokens, keep meaning "the last describe".
+                nodeIndex[id] = element
+                return Unchecked((id, element))
+            case .ambiguous(let matches):
+                throw LoupeError.ambiguous(
+                    needle, matches: matches,
+                    reason: "\(matches.count) elements match it exactly at the same depth")
+            case .unproven(let matches, let visited):
+                throw LoupeError.ambiguous(
+                    needle, matches: matches,
+                    reason: "it matches here, but the search stopped after \(visited) elements before "
+                        + "reading everything at that depth, so this may not be the only match")
+            case .noExactMatch(let candidates, let truncated, let visited, let sawContent):
+                if !sawContent, !hasWokenChromium { return Unchecked(nil) }
+                throw LoupeError.nearMisses(
+                    needle, candidates: candidates,
+                    note: truncated
+                        ? "The search read \(visited) elements and stopped before the whole tree, so it may "
+                            + "be further down; `loupe describe --at` a branch to look there." : nil)
+        }
+    }
+}
