@@ -175,6 +175,11 @@ public enum UIAction: Sendable {
     /// Click at a point. See ``CoordinateSpace`` — the default is window points,
     /// the same space ``Capture/pointSize`` reports.
     case click(x: Double, y: Double, space: CoordinateSpace, viaCursor: Bool)
+    /// macOS: open an element's context menu with `AXShowMenu`, without moving
+    /// the pointer. The open menu becomes describe root `cm`.
+    case showMenu(node: String)
+    /// macOS: a **real** secondary click, with the same rules as a `cursorclick`.
+    case cursorRightClick(x: Double, y: Double, space: CoordinateSpace)
     /// Type into whatever currently has focus.
     case type(String)
     /// macOS: type only while `nativeIdentity`, when set, is still the focused
@@ -369,32 +374,6 @@ public enum CoordinateSpace: String, Codable, Sendable, CaseIterable {
             case "n", "norm", "normalized", "fraction": return .normalized
             case "screen", "screenpoints", "global": return .screenPoints
             default: return nil
-        }
-    }
-}
-
-public enum LoupeError: LocalizedError, Sendable {
-    case unsupported(String)
-    case targetNotFound(String)
-    case nodeNotFound(String)
-    case permissionDenied(String, remedy: String)
-    case timeout(String)
-    case failed(String)
-
-    public var errorDescription: String? {
-        switch self {
-            case .unsupported(let what):
-                return "Not supported on this target: \(what)"
-            case .targetNotFound(let what):
-                return "No such target: \(what)"
-            case .nodeNotFound(let what):
-                return "No element matching: \(what)"
-            case .permissionDenied(let what, let remedy):
-                return "Permission denied: \(what)\n  Fix: \(remedy)"
-            case .timeout(let what):
-                return "Timed out: \(what)"
-            case .failed(let what):
-                return what
         }
     }
 }

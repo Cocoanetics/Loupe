@@ -233,6 +233,12 @@ public actor LoupeMCPServer {
     ///   reformat what you wrote, and still keep its own. When it matters, check
     ///   what the app produced (a confirmation, a total that moved), and prefer
     ///   letting the app fill a value over writing it yourself.
+    /// - Parameter showMenu: Element id, identifier or label whose context menu to open (macOS),
+    ///   with the `AXShowMenu` action — no pointer movement, works in the background. The
+    ///   menu's items then resolve by name, so follow it with `press` in the same `steps`:
+    ///   `["showmenu:Row 1", "press:Rename"]`. The menu is a window of its own and does not
+    ///   appear in the returned screenshot. It is closed when the call ends; use an `@session`
+    ///   target to keep it open across calls.
     /// - Parameter click: `x,y` in window points, when there is no element to name.
     ///   Prefix to change space: `screen:1500,900`, `px:240,680`, `n:0.35,0.62`.
     /// - Parameter cursorClick: Same coordinates, but a **real** mouse click.
@@ -242,6 +248,10 @@ public actor LoupeMCPServer {
     ///   nothing else explains it, this is the answer. It briefly activates the
     ///   app and moves the pointer, then puts both back, which makes it the one
     ///   action here the user can see happen.
+    /// - Parameter cursorRightClick: Same coordinates, but a **real** secondary
+    ///   click (macOS), for an element that does not advertise `AXShowMenu` —
+    ///   prefer `showMenu` when it does. Same refusal rules and the same visible
+    ///   side effects as `cursorClick`.
     /// - Parameter type: Text to type into whatever has focus.
     /// - Parameter key: A key such as `return`, `tab`, `escape`, `down`, or `cmd+s`.
     /// - Parameter scroll: `dx,dy`.
@@ -253,8 +263,10 @@ public actor LoupeMCPServer {
         steps: [String]? = nil,
         press: String? = nil,
         setValue: String? = nil,
+        showMenu: String? = nil,
         click: String? = nil,
         cursorClick: String? = nil,
+        cursorRightClick: String? = nil,
         type: String? = nil,
         key: String? = nil,
         scroll: String? = nil,
@@ -264,13 +276,15 @@ public actor LoupeMCPServer {
         profile: String? = nil
     ) async throws -> MCPImage {
         let pending = try ActionRequest(
-            press: press, setValue: setValue, click: click, cursorClick: cursorClick,
+            press: press, setValue: setValue, showMenu: showMenu, click: click,
+            cursorClick: cursorClick, cursorRightClick: cursorRightClick,
             type: type, key: key, scroll: scroll,
             open: open, launch: launch, steps: steps).actions()
         guard !pending.isEmpty else {
             throw LoupeError.failed(
                 "no action given — supply at least one of "
-                    + "steps/press/setValue/click/cursorClick/type/key/scroll/open/launch")
+                    + "steps/press/setValue/showMenu/click/cursorClick/cursorRightClick/type/key/"
+                    + "scroll/open/launch")
         }
         let (_, shot) = try await Loupe.act(
             try Target.parse(target),

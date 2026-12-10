@@ -37,6 +37,11 @@ extension SimDriver {
             case .typeInto:
                 throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
 
+            case .showMenu, .cursorRightClick:
+                throw LoupeError.unsupported(
+                    "\(action.step) — context menus by AXShowMenu or a secondary click are macOS-only. "
+                        + "On iOS a context menu opens with a long press on the element.")
+
             case .evaluate:
                 throw LoupeError.unsupported(
                     "evaluate runs JavaScript and only means something on a `web:` target. On a "

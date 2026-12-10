@@ -200,11 +200,12 @@ extension LiveSession {
         init(_ action: UIAction) {
             nativeIdentity = nil
             switch action {
-                case .press(let target):
-                    kind = "press"
-                    node = target
-                case .scrollTo(let target):
-                    kind = "scrollto"
+                // showMenu and cursorRightClick get kinds of their own rather than
+                // flags on press/cursorclick: an older server decodes an unknown
+                // kind to nil and refuses it, where a flag it did not know would be
+                // dropped and run a press or a left click instead.
+                case .press(let target), .scrollTo(let target), .showMenu(let target):
+                    kind = Self.nodeVerbName(for: action)
                     node = target
                 case .setValue(let target, let value):
                     kind = "setValue"
@@ -219,8 +220,9 @@ extension LiveSession {
                     node = target
                     text = value
                     nativeIdentity = identity
-                case .click(let pointX, let pointY, let space, let viaCursor):
-                    kind = viaCursor ? "cursorclick" : "click"
+                case .click(let pointX, let pointY, let space, _),
+                    .cursorRightClick(let pointX, let pointY, let space):
+                    kind = Self.pointerVerbName(for: action)
                     x = pointX
                     y = pointY
                     text = space.rawValue
@@ -244,6 +246,25 @@ extension LiveSession {
                     .evaluate(let payload), .launch(let payload), .terminate(let payload):
                     kind = Self.textVerbName(for: action)
                     text = payload
+            }
+        }
+
+        /// The wire name of a verb that names one element.
+        private static func nodeVerbName(for action: UIAction) -> String {
+            switch action {
+                case .press: return "press"
+                case .scrollTo: return "scrollto"
+                case .showMenu: return "showMenu"
+                default: return ""
+            }
+        }
+
+        /// The wire name of a verb aimed at a point.
+        private static func pointerVerbName(for action: UIAction) -> String {
+            switch action {
+                case .click(_, _, _, let viaCursor): return viaCursor ? "cursorclick" : "click"
+                case .cursorRightClick: return "cursorRightClick"
+                default: return ""
             }
         }
 
@@ -282,6 +303,12 @@ extension LiveSession {
                         x: x, y: y,
                         space: text.flatMap { CoordinateSpace(rawValue: $0) } ?? .windowPoints,
                         viaCursor: kind == "cursorclick")
+                case "showMenu": return node.map { .showMenu(node: $0) }
+                case "cursorRightClick":
+                    guard let x, let y else { return nil }
+                    return .cursorRightClick(
+                        x: x, y: y,
+                        space: text.flatMap { CoordinateSpace(rawValue: $0) } ?? .windowPoints)
                 case "type": return text.map { .type($0) }
                 case "key": return text.map { .key($0) }
                 case "scroll":

@@ -24,8 +24,8 @@ extension UIAction {
         if let action = try waitStep(kind: kind, argument: argument, raw: raw) { return action }
 
         throw LoupeError.failed(
-            "unknown step kind '\(kind)' — use open, launch, set, press, click, type, key, "
-                + "scroll, eval or wait")
+            "unknown step kind '\(kind)' — use open, launch, set, press, showmenu, click, "
+                + "cursorclick, cursorrightclick, type, key, scroll, eval or wait")
     }
 
     /// Steps that name an element: `press:Login`, `set:Email=…`, `reveal:Footer`.
@@ -43,6 +43,9 @@ extension UIAction {
                 let value = try EnvironmentInterpolation.expand(String(argument[argument.index(after: equals)...]))
                 return kind == "typeinto" ? .typeInto(node: node, text: value) : .setValue(node: node, value: value)
             case "scrollto", "reveal": return .scrollTo(node: argument)
+            // `rightclick:` names an element, so it means the menu that element
+            // offers, not a pointer — the real click is `cursorrightclick:x,y`.
+            case "showmenu", "rightclick": return .showMenu(node: argument)
             default: return nil
         }
     }
@@ -51,8 +54,11 @@ extension UIAction {
     private static func inputStep(kind: String, argument: String, raw: String) throws -> UIAction? {
         switch kind {
             case "click", "cursorclick":
-                return try clickStep(
-                    argument: argument, raw: raw, viaCursor: kind == "cursorclick")
+                let (point, space) = try clickPoint(argument: argument, raw: raw)
+                return .click(x: point.x, y: point.y, space: space, viaCursor: kind == "cursorclick")
+            case "cursorrightclick":
+                let (point, space) = try clickPoint(argument: argument, raw: raw)
+                return .cursorRightClick(x: point.x, y: point.y, space: space)
             case "type": return .type(try EnvironmentInterpolation.expand(argument))
             case "key": return .key(argument)
             case "scroll":
@@ -65,9 +71,9 @@ extension UIAction {
 
     /// `click:120,340` is window points; `click:px:240,680`, `click:n:0.35,0.62`
     /// and `click:screen:1500,900` name another space explicitly.
-    private static func clickStep(
-        argument: String, raw: String, viaCursor: Bool
-    ) throws -> UIAction {
+    private static func clickPoint(
+        argument: String, raw: String
+    ) throws -> (point: CGPoint, space: CoordinateSpace) {
         var space = CoordinateSpace.windowPoints
         var coordinates = argument
         if let colon = argument.firstIndex(of: ":"),
@@ -86,7 +92,7 @@ extension UIAction {
             throw LoupeError.failed(
                 "step '\(raw)' uses normalized coordinates, which must be between 0 and 1")
         }
-        return .click(x: numbers[0], y: numbers[1], space: space, viaCursor: viaCursor)
+        return (CGPoint(x: numbers[0], y: numbers[1]), space)
     }
 
     /// Two comma-separated numbers, as `scroll:0,-400` takes.
@@ -175,6 +181,9 @@ extension UIAction {
             case .scrollTo(let node): return "reveal:\(node)"
             case .click(let x, let y, let space, let viaCursor):
                 return "\(viaCursor ? "cursorclick" : "click"):\(space.stepPrefix)\(x),\(y)"
+            case .showMenu(let node): return "showmenu:\(node)"
+            case .cursorRightClick(let x, let y, let space):
+                return "cursorrightclick:\(space.stepPrefix)\(x),\(y)"
             case .type(let text): return "type:\(text)"
             // The text form has no slot for the native token. Live-session
             // encoding carries it; this spelling addresses the latest describe.
@@ -196,7 +205,7 @@ extension UIAction {
 
 extension CoordinateSpace {
     /// What a `click:` step writes before the numbers to name this space.
-    var stepPrefix: String {
+    public var stepPrefix: String {
         switch self {
             case .windowPoints: return ""
             case .screenPoints: return "screen:"
