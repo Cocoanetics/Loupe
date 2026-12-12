@@ -39,23 +39,8 @@ public struct SimulatorGeometry: Codable, Sendable, Equatable {
 
     public var selectedWindow: Window? { windows.first { $0.id == selectedWindowID } }
 
-    /// The window input resolves against. An open keyboard adds hittable windows the
-    /// same size as the app's own, which the runner reports as ambiguous; equal frames
-    /// map every point identically, so the first (the app's own, lowest index) is taken.
-    /// The choice depends only on the observation, so it stays the same across reads.
-    var inputWindow: Window? {
-        if status == "ready" { return selectedWindow }
-        guard status == "ambiguous" else { return nil }
-        let visible = windows.filter { $0.isHittable && $0.visibleBounds != nil }
-        guard let first = visible.first,
-              visible.allSatisfy({ $0.frame == first.frame && $0.visibleBounds == first.visibleBounds }) else {
-            return nil
-        }
-        return first
-    }
-
     func requireWindow() throws -> Window {
-        guard let window = inputWindow,
+        guard status == "ready", let window = selectedWindow,
               Self.valid(window.frame), let visible = window.visibleBounds, Self.valid(visible) else {
             let candidates = windows.map { "\($0.id) '\($0.identifier)' \($0.frame)" }.joined(separator: "; ")
             throw LoupeError.failed("simulator window geometry is \(status); candidates: [\(candidates)]")
