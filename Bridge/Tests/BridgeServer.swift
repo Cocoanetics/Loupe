@@ -193,6 +193,27 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     }
 
     @MainActor
+    func testEqualSizeKeyboardWindowsKeepOneSignature() throws {
+        let full = ["x": 0.0, "y": 0.0, "width": 402.0, "height": 874.0]
+        var half = full
+        half["width"] = 201
+        func window(_ index: Int, _ hittable: Bool, _ frame: [String: Double]) -> [String: Any] {
+            ["id": "window-\(index)", "identifier": "", "frame": frame,
+             "visibleBounds": hittable ? frame as Any : NSNull(), "isHittable": hittable]
+        }
+        XCTAssertTrue(AppSession.sameBounds([window(0, true, full), window(2, true, full)]))
+        XCTAssertFalse(AppSession.sameBounds([window(0, true, full), window(1, true, half)]))
+        // The keyboard window turns hittable while it settles; window-0 stays selected.
+        let settling: [String: Any] = [
+            "status": "ready", "selectedWindowID": "window-0",
+            "windows": [window(0, true, full), window(1, false, full), window(2, false, full)]
+        ]
+        var settled = settling
+        settled["windows"] = [window(0, true, full), window(1, false, full), window(2, true, full)]
+        XCTAssertEqual(try AppSession.signature(settling), try AppSession.signature(settled))
+    }
+
+    @MainActor
     func testGeometryRejectsStaleSelection() throws {
         let session = AppSession(token: "test")
         _ = session.handle(request("/select", ["bundleID": "com.apple.springboard"]))
@@ -783,7 +804,7 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-element-type-names-20261205-1"
+    static let revision = "loupe-keyboard-windows-20261212-1"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -954,7 +975,7 @@ private final class AppSession {
         if app == nil || state == .notRunning || state == .unknown { status = "missing" }
         else if state != .runningForeground { status = "background" }
         else if !verified { status = "invalid-display" }
-        else if visible.count > 1 { status = "ambiguous" }
+        else if visible.count > 1, !Self.sameBounds(visible) { status = "ambiguous" }
         else if visible.isEmpty { status = "no-visible-window" }
         else { status = "ready" }
         let frame = state == .runningForeground ? app?.frame : nil
@@ -980,8 +1001,24 @@ private final class AppSession {
         CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
     }
 
-    private static func signature(_ geometry: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: geometry, options: .sortedKeys)
+    /// An open keyboard adds hittable windows exactly the size of the app's own. Equal
+    /// bounds map every point identically, so they select the first, the app's own window.
+    static func sameBounds(_ windows: [[String: Any]]) -> Bool {
+        guard let first = windows.first else { return false }
+        return windows.allSatisfy {
+            $0["frame"] as? [String: Double] == first["frame"] as? [String: Double]
+                && $0["visibleBounds"] as? [String: Double] == first["visibleBounds"] as? [String: Double]
+        }
+    }
+
+    /// Input resolves against the selected window alone, so a ready observation signs only
+    /// that one: a keyboard window turning hittable as it settles moves no input point.
+    static func signature(_ geometry: [String: Any]) throws -> String {
+        var signed = geometry
+        if geometry["status"] as? String == "ready", let windows = geometry["windows"] as? [[String: Any]] {
+            signed["windows"] = windows.filter { $0["id"] as? String == geometry["selectedWindowID"] as? String }
+        }
+        let data = try JSONSerialization.data(withJSONObject: signed, options: .sortedKeys)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
