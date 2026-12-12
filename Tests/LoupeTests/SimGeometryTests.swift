@@ -88,6 +88,26 @@ struct SimGeometryTests {
         #expect(fixture.requestedBundle.value == "another.app")
     }
 
+    @Test func equalSizeKeyboardWindowsResolveToTheAppWindow() async throws {
+        let fixture = GeometryFixture()
+        fixture.status.value = "keyboard"
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = SimDriver()
+        for _ in 0..<2 {
+            _ = try await driver.performViaBridge(
+                .click(x: 200, y: 300, space: .windowPoints, viaCursor: false), via: bridge)
+        }
+        _ = try await driver.performViaBridge(.press(node: "control"), via: bridge)
+        _ = try await driver.performViaBridge(.scroll(dx: 0, dy: 100), via: bridge)
+        #expect(fixture.actions.value.count == 4)
+        for body in fixture.actions.value {
+            #expect(body["x"] as? Double == 620)
+            #expect(body["y"] as? Double == 380)
+            #expect(body["geometryToken"] as? String == "fresh-token")
+        }
+    }
+
     @Test func transitionsAndStaleDeliveryAreRejected() async throws {
         for transitioning in [false, true] {
             let fixture = GeometryFixture()
