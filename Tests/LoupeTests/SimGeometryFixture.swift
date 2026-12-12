@@ -48,16 +48,12 @@ final class GeometryFixture: Sendable {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
             let windowFrame = status.value == "zero-window" ? Frame(x: 420, y: 80, width: 0, height: 0) : frame.value
-            let window: [String: Any] = [
-                "id": "window-0", "identifier": "content", "frame": Self.raw(windowFrame),
-                "visibleBounds": Self.raw(visibleFrame.value ?? windowFrame), "isHittable": true
-            ]
             result = [
                 "bundleID": "fixture.app", "appState": status.value == "background" ? 2 : 4,
                 "interfaceOrientation": "unknown", "deviceOrientation": "portrait",
-                "status": ["zero-window", "unverified"].contains(status.value) ? "ready" : status.value,
-                "windows": status.value == "missing" ? [] : (status.value == "ambiguous" ? [window, window] : [window]),
-                "selectedWindowID": ["ready", "unverified", "zero-window"].contains(status.value)
+                "status": ["zero-window", "unverified", "keyboard"].contains(status.value) ? "ready" : status.value,
+                "windows": windows(windowFrame),
+                "selectedWindowID": ["ready", "unverified", "zero-window", "keyboard"].contains(status.value)
                     ? "window-0" : NSNull(),
                 "displayFrame": Self.raw(Frame(x: 0, y: 0, width: 1024, height: 1366)),
                 "capturePixels": Self.raw(Frame(x: 0, y: 0, width: 1024 * scale.value, height: 1366 * scale.value)),
@@ -83,6 +79,22 @@ final class GeometryFixture: Sendable {
         }
         return (path == "/act" && (rejectDelivery.value || staleToken) ? 400 : 200,
                 try JSONSerialization.data(withJSONObject: result))
+    }
+
+    private func windows(_ frame: Frame) -> [[String: Any]] {
+        func window(_ index: Int, _ frame: Frame) -> [String: Any] {
+            ["id": "window-\(index)", "identifier": index == 0 ? "content" : "", "frame": Self.raw(frame),
+             "visibleBounds": Self.raw(visibleFrame.value ?? frame), "isHittable": true]
+        }
+        switch status.value {
+            case "missing": return []
+            // Two app windows side by side really are ambiguous.
+            case "ambiguous": return [window(0, frame), window(1, Frame(x: 0, y: 80, width: 400, height: 600))]
+            // An open keyboard adds windows exactly the size of the app's own; the runner
+            // reports them ready with window-0 selected.
+            case "keyboard": return (0..<3).map { window($0, frame) }
+            default: return [window(0, frame)]
+        }
     }
 
     private static func raw(_ frame: Frame) -> [String: Double] {
