@@ -59,7 +59,7 @@ jobs:
       # resembling its cause. A dependency bump paying for one cold build is the
       # cheaper mistake.
       - name: Cache build products
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build
           key: ${{ runner.os }}-${{ runner.arch }}-spm-xcode-27.1-swift-6.4-${{ hashFiles('Package.resolved') }}
