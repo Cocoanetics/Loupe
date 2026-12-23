@@ -79,6 +79,8 @@ public final class WebDriver: UIDriver {
     var navigator: NavigationCoordinator?
     var dialogHandler: DialogCoordinator?
     private var pendingNotes: [String] = []
+    /// Whether the latest navigation used a fallback because its page-state read timed out.
+    public private(set) var pageStateReadTimedOut = false
     private var didShutDown = false
 
     /// One-at-a-time gate. `capture(fullPage:)` resizes the web view and puts it
@@ -244,6 +246,7 @@ public final class WebDriver: UIDriver {
         guard let normalized = WebDriver.normalize(raw), let url = URL(string: normalized) else {
             throw LoupeError.targetNotFound("\(raw) is not a URL this driver can load")
         }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(navigationTimeout))
         try await navigator.awaitNavigation(
             timeout: navigationTimeout, describing: "loading \(url.absoluteString)"
         ) {
@@ -257,10 +260,15 @@ public final class WebDriver: UIDriver {
             }
         }
         // Redirects mean the URL we asked for is not necessarily where we landed.
-        if let state = try? await readPageState() {
-            liveURL.value = state.url
-        } else {
-            liveURL.value = url.absoluteString
+        let resolved = await Self.postNavigationURL(requested: url.absoluteString, deadline: deadline) {
+            try await self.readPageState().url
+        }
+        pageStateReadTimedOut = resolved.timedOut
+        liveURL.value = resolved.url
+        if resolved.timedOut {
+            pendingNotes.append(
+                "the post-navigation page-state read exceeded the navigation budget; "
+                    + "using the requested URL. WebKit may still be unresponsive")
         }
     }
 

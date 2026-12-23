@@ -98,23 +98,11 @@ extension LoupeMCPServer {
         let handle = try FileHandle(forWritingTo: logURL)
         child.standardOutput = handle
         child.standardError = handle
+        defer { try? handle.close() }
         try child.run()
-
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            if let live = try? LiveSession.load(name) {
-                return "Session open. Use target \"@\(name)\" for \(live.target) in later calls, "
-                    + "then loupe_session_close when finished."
-            }
-            if !child.isRunning {
-                let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-                throw LoupeError.failed("session failed to start: \(log)")
-            }
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        child.terminate()
-        LiveSession.remove(name)
-        throw LoupeError.timeout("session '\(name)' did not come up within 30s")
+        let live = try await LiveSession.waitForStartup(child, name: name, logURL: logURL)
+        return "Session open. Use target \"@\(name)\" for \(live.target) in later calls, "
+            + "then loupe_session_close when finished."
     }
 
     /// Path to this binary, so a session's child process is the same signed

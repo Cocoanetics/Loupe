@@ -64,6 +64,7 @@ enum SessionLauncher {
         let logHandle = try FileHandle(forWritingTo: logURL)
         child.standardError = logHandle
         child.standardOutput = logHandle
+        defer { try? logHandle.close() }
         try child.run()
         return child
     }
@@ -74,30 +75,13 @@ enum SessionLauncher {
     private static func waitForStartup(of child: Process, request: Request, logURL: URL)
         async throws {
         let name = request.name
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            if let live = try? LiveSession.load(name) {
-                if request.remember {
-                    try CurrentTarget.save(
-                        CurrentTarget(
-                            target: "@\(name)", viewport: request.viewport, profile: request.profile))
-                }
-                print("@\(name)")
-                FileHandle.standardError.write(
-                    Data("session '\(name)' open on \(live.target) (pid \(live.pid))\n".utf8))
-                return
-            }
-            if !child.isRunning {
-                let err = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-                let detail = err.isEmpty ? "(no output — see \(logURL.path))" : err
-                throw LoupeError.failed("session failed to start:\n\(detail)")
-            }
-            try await Task.sleep(for: .milliseconds(150))
+        let live = try await LiveSession.waitForStartup(child, name: name, logURL: logURL)
+        if request.remember {
+            try CurrentTarget.save(
+                CurrentTarget(target: "@\(name)", viewport: request.viewport, profile: request.profile))
         }
-        child.terminate()
-        LiveSession.remove(name)
-        let err = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-        throw LoupeError.timeout(
-            "session '\(name)' did not come up within 30s. Log:\n\(err.isEmpty ? "(empty)" : err)")
+        print("@\(name)")
+        FileHandle.standardError.write(
+            Data("session '\(name)' open on \(live.target) (pid \(live.pid))\n".utf8))
     }
 }
