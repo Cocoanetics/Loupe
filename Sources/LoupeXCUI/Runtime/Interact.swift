@@ -261,8 +261,9 @@ extension AppBox {
     /// about: `launch()` here means "make sure it is running and reachable".
     ///
     /// `launchEnvironment` and `launchArguments` only reach a process Loupe
-    /// starts itself, so setting them and then attaching to an app that was
-    /// already open would silently do nothing. That case throws instead.
+    /// starts itself, so with either set the driver has to start a new one
+    /// with them. A driver that cannot, or an app it cannot restart, throws
+    /// rather than reporting a launch the options never reached.
     func launch() async throws -> ActionResult {
         let driver = try await driver()
         defer { didLaunch = true }
@@ -276,15 +277,16 @@ extension AppBox {
                         "\(target) names a device, not an app — say which app to launch with "
                             + "XCUIApplication(bundleIdentifier: \"com.example.App\")")
                 }
-                let result = try await Loupe.perform(.launch(identifier), on: driver)
-                if !launchEnvironment.isEmpty || !launchArguments.isEmpty {
-                    guard result.message.localizedCaseInsensitiveContains("launched") else {
-                        throw LoupeError.unsupported(
-                            "launchEnvironment/launchArguments were set, but \(target.locator) was "
-                                + "already running so they had no effect. Quit it first, or drop them.")
-                    }
+                if launchEnvironment.isEmpty && launchArguments.isEmpty {
+                    return try await Loupe.perform(.launch(identifier), on: driver)
                 }
-                return result
+                guard let launcher = driver as? any AppLaunchingDriver else {
+                    throw LoupeError.unsupported(
+                        "launchEnvironment/launchArguments were set, but \(target) cannot start "
+                            + "\(identifier) with them. Drop them, or launch it yourself.")
+                }
+                return try await launcher.launch(
+                    identifier, arguments: launchArguments, environment: launchEnvironment)
             case .web:
                 // The driver loaded the page when it was prepared; re-navigating
                 // makes `launch()` mean the same thing it does elsewhere — start

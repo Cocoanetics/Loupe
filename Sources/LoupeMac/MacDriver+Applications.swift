@@ -46,8 +46,30 @@ extension MacDriver {
     // MARK: - Launching and quitting
 
     func launch(_ locator: String) async throws -> ActionResult {
+        try await launch(locator, arguments: [], environment: [:])
+    }
+
+    /// Arguments and an environment only reach a new process, and NSWorkspace
+    /// hands back the running copy when there is one. Quitting it here is not
+    /// this driver's call to make — it may hold someone's unsaved work — so a
+    /// running app with options to deliver is refused instead.
+    public func launch(
+        _ locator: String, arguments: [String], environment: [String: String]
+    ) async throws -> ActionResult {
         let url = try applicationURL(for: locator)
         let configuration = NSWorkspace.OpenConfiguration()
+        if !arguments.isEmpty || !environment.isEmpty {
+            let bundle = url.standardizedFileURL
+            if NSWorkspace.shared.runningApplications.contains(where: {
+                $0.bundleURL?.standardizedFileURL == bundle && !$0.isTerminated
+            }) {
+                throw LoupeError.unsupported(
+                    "launchEnvironment/launchArguments were set, but \(url.lastPathComponent) is "
+                        + "already running and would not see them. Quit it first, or drop them.")
+            }
+            configuration.arguments = arguments
+            configuration.environment = environment
+        }
         // The entire promise of this driver in one line: launch it, do not raise
         // it. `NSWorkspace.launchApplication` is not just deprecated, it has no
         // way to express this.

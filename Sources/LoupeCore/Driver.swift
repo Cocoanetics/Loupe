@@ -24,6 +24,20 @@ public protocol UIDriver: Sendable {
     func shutdown() async
 }
 
+/// A driver that can start an app with its own `argv` and environment.
+///
+/// ``UIAction/launch(_:)`` carries only the app, which is all most callers
+/// mean. A script that sets `launchEnvironment` or `launchArguments` means
+/// more: a new process that sees them. Only a driver adopting this can promise
+/// that, so anything else has to refuse the options rather than drop them.
+public protocol AppLaunchingDriver: UIDriver {
+    /// Start `app` as a new process with `arguments` and `environment`, or
+    /// throw. Activating a copy that is already running does not count: it
+    /// never sees either.
+    func launch(_ app: String, arguments: [String], environment: [String: String]) async throws
+        -> ActionResult
+}
+
 extension UIDriver {
     public func prepare() async throws {}
     public func shutdown() async {}

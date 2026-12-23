@@ -43,8 +43,12 @@ extension SimDriver {
         // automation, asking iOS to kill and reopen it at the same moment is
         // refused outright (FBSOpenApplicationServiceErrorDomain code 4). Plain
         // launch activates a running app, which is what "make sure it is up"
-        // means anyway.
-        var args = ["launch", device.udid, bundleID]
+        // means anyway. Except when there are arguments or an environment to
+        // deliver: an activated copy never sees them. This path only runs
+        // without a bridge, so nothing holds the app to refuse the restart.
+        var args = ["launch"]
+        if !arguments.isEmpty || !environment.isEmpty { args.append("--terminate-running-process") }
+        args += [device.udid, bundleID]
         args.append(contentsOf: arguments)
 
         let childEnvironment = environment.reduce(into: [String: String]()) { result, pair in
