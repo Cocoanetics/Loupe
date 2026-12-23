@@ -38,7 +38,7 @@ import LoupeCore
 /// target resolution — which is why the members shared between them are
 /// module-internal rather than private.
 @MainActor
-public final class MacDriver: UIDriver {
+public final class MacDriver: AppLaunchingDriver {
     /// App name ("Safari"), bundle id ("com.apple.Safari") or "pid:1234".
     nonisolated public let appLocator: String
     /// Index into the app's `AXWindows`, nil meaning its frontmost window.

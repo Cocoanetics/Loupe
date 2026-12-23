@@ -261,11 +261,33 @@ extension AppBox {
     /// about: `launch()` here means "make sure it is running and reachable".
     ///
     /// `launchEnvironment` and `launchArguments` only reach a process Loupe
-    /// starts itself, so setting them and then attaching to an app that was
-    /// already open would silently do nothing. That case throws instead.
+    /// starts itself, so with either set the driver has to start a new one
+    /// with them: a simulator restarts the app, a Mac refuses one that is
+    /// already running. A driver or surface that cannot deliver them throws
+    /// rather than reporting a launch the options never reached.
     func launch() async throws -> ActionResult {
+        let result = try await start(.launch)
+        didLaunch = true
+        return result
+    }
+
+    /// XCUI's `activate()` brings a running app forward and never restarts
+    /// it; only an app that is not running is started, options and all. The
+    /// driver decides which, from the device rather than from whether this
+    /// script launched it: an app that has quit since then is not running.
+    func activate() async throws -> ActionResult {
+        let result = try await start(.activate)
+        didLaunch = true
+        return result
+    }
+
+    private enum Start { case launch, activate }
+
+    private var hasLaunchOptions: Bool { !launchEnvironment.isEmpty || !launchArguments.isEmpty }
+
+    private func start(_ mode: Start) async throws -> ActionResult {
         let driver = try await driver()
-        defer { didLaunch = true }
+        let options = hasLaunchOptions
         switch target.surface {
             case .mac, .sim:
                 // On a simulator the target names the device, so the app has to
@@ -276,23 +298,37 @@ extension AppBox {
                         "\(target) names a device, not an app — say which app to launch with "
                             + "XCUIApplication(bundleIdentifier: \"com.example.App\")")
                 }
-                let result = try await Loupe.perform(.launch(identifier), on: driver)
-                if !launchEnvironment.isEmpty || !launchArguments.isEmpty {
-                    guard result.message.localizedCaseInsensitiveContains("launched") else {
-                        throw LoupeError.unsupported(
-                            "launchEnvironment/launchArguments were set, but \(target.locator) was "
-                                + "already running so they had no effect. Quit it first, or drop them.")
-                    }
+                let launcher = driver as? any AppLaunchingDriver
+                // A plain `.launch` restarts the app on a simulator with a
+                // bridge, which is exactly what activate must not do.
+                if mode == .activate, let launcher {
+                    return try await launcher.activate(
+                        identifier, arguments: launchArguments, environment: launchEnvironment)
                 }
-                return result
+                guard options else { return try await Loupe.perform(.launch(identifier), on: driver) }
+                guard let launcher else {
+                    throw Self.optionsUnsupported(target, "cannot start \(identifier) with them")
+                }
+                return try await launcher.launch(
+                    identifier, arguments: launchArguments, environment: launchEnvironment)
             case .web:
+                if options { throw Self.optionsUnsupported(target, "is a page, not a process") }
                 // The driver loaded the page when it was prepared; re-navigating
                 // makes `launch()` mean the same thing it does elsewhere — start
                 // from the top.
                 return try await Loupe.perform(.navigate(target.locator), on: driver)
             case .live:
+                if options {
+                    throw Self.optionsUnsupported(target, "attaches to a session that is already running")
+                }
                 return ActionResult(message: "attached to session \(target.locator)")
         }
+    }
+
+    private static func optionsUnsupported(_ target: Target, _ reason: String) -> LoupeError {
+        LoupeError.unsupported(
+            "launchEnvironment/launchArguments were set, but \(target) \(reason). "
+                + "Drop them, or launch it yourself.")
     }
 
     func terminate() async throws -> ActionResult {

@@ -25,6 +25,29 @@ extension SimDriver {
         arguments: [String] = [],
         environment: [String: String] = [:]
     ) async throws -> ActionResult {
+        try await open(appOrBundleID, arguments: arguments, environment: environment, restart: true)
+    }
+
+    /// Brings an app forward without restarting it — XCUI's `activate()`.
+    ///
+    /// ``launch(_:arguments:environment:)`` goes through the bridge's
+    /// `/launch`, which is XCUI's relaunching `launch()`. `/activate` leaves a
+    /// running copy, its state and the options it was started with alone, and
+    /// starts a stopped one with `arguments` and `environment`. Without a
+    /// bridge, `simctl launch` without `--terminate-running-process` does the
+    /// same.
+    @discardableResult
+    public func activate(
+        _ bundleID: String,
+        arguments: [String] = [],
+        environment: [String: String] = [:]
+    ) async throws -> ActionResult {
+        try await open(bundleID, arguments: arguments, environment: environment, restart: false)
+    }
+
+    private func open(
+        _ appOrBundleID: String, arguments: [String], environment: [String: String], restart: Bool
+    ) async throws -> ActionResult {
         let ready = try await ensureReady()
         let device = ready.device
 
@@ -43,8 +66,14 @@ extension SimDriver {
         // automation, asking iOS to kill and reopen it at the same moment is
         // refused outright (FBSOpenApplicationServiceErrorDomain code 4). Plain
         // launch activates a running app, which is what "make sure it is up"
-        // means anyway.
-        var args = ["launch", device.udid, bundleID]
+        // means anyway. Except when launch() has arguments or an environment
+        // to deliver: an activated copy never sees them. This path only runs
+        // without a bridge, so nothing holds the app to refuse the restart.
+        var args = ["launch"]
+        if restart && (!arguments.isEmpty || !environment.isEmpty) {
+            args.append("--terminate-running-process")
+        }
+        args += [device.udid, bundleID]
         args.append(contentsOf: arguments)
 
         let childEnvironment = environment.reduce(into: [String: String]()) { result, pair in
@@ -58,10 +87,10 @@ extension SimDriver {
         // and it leaves the bridge pointed at the app afterwards.
         if let bridge = try? await self.bridge() {
             _ = try await bridge.attach(
-                bundleID: bundleID, restart: true,
+                bundleID: bundleID, restart: restart,
                 environment: environment, arguments: arguments)
             Bridge.rememberApp(bundleID, on: device.udid)
-            var message = "launched \(bundleID) on \(device.name)"
+            var message = "\(restart ? "launched" : "activated") \(bundleID) on \(device.name)"
             if let installedFrom { message += " (installed from \(installedFrom))" }
             return ActionResult(message: message)
         }

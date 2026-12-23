@@ -88,12 +88,12 @@ extension XCUIModule {
             } catch { throw Boxing.runtimeError(error) }
         }
 
-        // XCUI distinguishes launch from activate; against a running app both
-        // mean "make sure it is reachable", so they share an implementation.
+        // XCUI distinguishes launch from activate: activate never restarts a
+        // running app, so it does not deliver launch options to one.
         interpreter.bridges["func XCUIApplication.activate()"] = .method { receiver, _ in
             let app = try Boxing.app(receiver, "activate()")
             do {
-                _ = try await app.launch()
+                _ = try await app.activate()
                 return .void
             } catch { throw Boxing.runtimeError(error) }
         }

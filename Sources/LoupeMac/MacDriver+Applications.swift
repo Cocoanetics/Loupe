@@ -46,8 +46,35 @@ extension MacDriver {
     // MARK: - Launching and quitting
 
     func launch(_ locator: String) async throws -> ActionResult {
+        try await launch(locator, arguments: [], environment: [:])
+    }
+
+    /// NSWorkspace hands back a running copy as-is, so a plain launch already
+    /// activates without restarting — and without raising it. A stopped app is
+    /// started with the options.
+    public func activate(
+        _ locator: String, arguments: [String], environment: [String: String]
+    ) async throws -> ActionResult {
+        if Self.isRunning(try applicationURL(for: locator)) { return try await launch(locator) }
+        return try await launch(locator, arguments: arguments, environment: environment)
+    }
+
+    /// Arguments and an environment only reach a new process, and NSWorkspace
+    /// hands back the running copy when there is one. Quitting it here is not
+    /// this driver's call to make — it may hold someone's unsaved work — so a
+    /// running app with options to deliver is refused instead.
+    public func launch(
+        _ locator: String, arguments: [String], environment: [String: String]
+    ) async throws -> ActionResult {
         let url = try applicationURL(for: locator)
         let configuration = NSWorkspace.OpenConfiguration()
+        let deliversOptions = !arguments.isEmpty || !environment.isEmpty
+        let requested = Date()
+        if deliversOptions {
+            guard !Self.isRunning(url) else { throw Self.optionsNotDelivered(url) }
+            configuration.arguments = arguments
+            configuration.environment = environment
+        }
         // The entire promise of this driver in one line: launch it, do not raise
         // it. `NSWorkspace.launchApplication` is not just deprecated, it has no
         // way to express this.
@@ -69,6 +96,13 @@ extension MacDriver {
                 }
             }
         }
+        // NSWorkspace hands back a copy that was already running when the check
+        // above missed it, and that copy never saw the options. A process
+        // older than this request is not one it started.
+        if deliversOptions, let launchDate = NSRunningApplication(processIdentifier: pid)?.launchDate,
+            launchDate < requested.addingTimeInterval(-1) {
+            throw Self.optionsNotDelivered(url)
+        }
 
         // An app is not useful the instant it launches: wait for a window to
         // exist before claiming success, or the very next capture would fail.
@@ -89,6 +123,25 @@ extension MacDriver {
             message: "launched \(url.lastPathComponent) as pid \(pid) without activating it; "
                 + "\(windowCount) window(s) available",
             payload: "\(pid)")
+    }
+
+    /// Matched by bundle id as well as by resolved path: a symlinked or
+    /// differently cased path to the same bundle must not read as "not running".
+    private static func isRunning(_ url: URL) -> Bool {
+        let bundlePath = url.resolvingSymlinksInPath().path
+        let bundleID = Bundle(url: url)?.bundleIdentifier
+        return NSWorkspace.shared.runningApplications.contains { application in
+            guard !application.isTerminated else { return false }
+            if let bundleID, application.bundleIdentifier == bundleID { return true }
+            guard let path = application.bundleURL?.resolvingSymlinksInPath().path else { return false }
+            return path.caseInsensitiveCompare(bundlePath) == .orderedSame
+        }
+    }
+
+    private static func optionsNotDelivered(_ url: URL) -> LoupeError {
+        LoupeError.unsupported(
+            "launchEnvironment/launchArguments were set, but \(url.lastPathComponent) is "
+                + "already running and would not see them. Quit it first, or drop them.")
     }
 
     func terminate(_ locator: String) async throws -> ActionResult {
