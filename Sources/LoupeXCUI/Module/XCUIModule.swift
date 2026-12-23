@@ -51,9 +51,11 @@ public struct XCUIModule: BuiltinModule {
         nothing moves on screen.
         """,
         """
-        launch() attaches to a running app rather than starting a fresh one; \
-        launchEnvironment and launchArguments only apply when Loupe starts the \
-        process itself.
+        launch() attaches to a running app rather than starting a fresh one, \
+        unless launchEnvironment or launchArguments are set: then a simulator \
+        restarts the app with them, a Mac refuses an app that is already running, \
+        and pages and sessions refuse them. activate() never restarts a running \
+        app; one that is not running is started with them.
         """,
         """
         The keyed subscript also accepts a substring of the label, ranked below \

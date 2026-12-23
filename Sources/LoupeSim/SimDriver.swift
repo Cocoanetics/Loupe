@@ -29,7 +29,7 @@ import LoupeCore
 /// Those live in the `SimDriver+…` files next to this one, which is why the
 /// members they share — the resolved-device cache and the screenshot primitives
 /// — are module-internal rather than private.
-public final class SimDriver: UIDriver {
+public final class SimDriver: AppLaunchingDriver {
     /// What the caller asked for: `booted`, a device name like `iPhone 17 Pro`, or
     /// a udid. Resolution happens in ``prepare()``.
     public let deviceLocator: String
