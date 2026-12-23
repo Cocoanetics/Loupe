@@ -59,8 +59,18 @@ import Testing
         }
         #expect(await driver.events == [
             "launch:com.example.Fixture args= env=FIXTURE_BACKEND=local",
-            "launch:com.example.Fixture"
+            "activate:com.example.Fixture"
         ])
+    }
+
+    @Test func activateWithoutOptionsNeverRelaunches() async {
+        let driver = LaunchingDriver()
+        let outcome = await run(driver, "app.activate()")
+        guard case .passed = outcome.result else {
+            Issue.record("expected activate() to pass, got \(outcome.result)")
+            return
+        }
+        #expect(await driver.events == ["activate:com.example.Fixture"])
     }
 
     @Test func activateBeforeLaunchDeliversTheOptions() async {
@@ -130,6 +140,11 @@ private actor LaunchingDriver: AppLaunchingDriver {
         events.append(
             "launch:\(app) args=\(arguments.joined(separator: " ")) env=\(env.joined(separator: ","))")
         return ActionResult(message: "launched \(app)")
+    }
+
+    func activate(_ app: String) throws -> ActionResult {
+        events.append("activate:\(app)")
+        return ActionResult(message: "activated \(app)")
     }
 }
 

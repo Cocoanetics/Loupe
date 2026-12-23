@@ -92,6 +92,22 @@ extension SimDriver {
         return ActionResult(message: message, payload: pid.map(String.init))
     }
 
+    /// Brings an app forward without restarting it.
+    ///
+    /// ``launch(_:arguments:environment:)`` goes through the bridge's
+    /// `/launch`, which is XCUI's relaunching `launch()`. `/activate` is XCUI's
+    /// `activate()`: a running copy keeps its state, and the options it was
+    /// started with. Without a bridge, a plain `simctl launch` already
+    /// activates a running app.
+    @discardableResult
+    public func activate(_ bundleID: String) async throws -> ActionResult {
+        let device = try await ensureReady().device
+        guard let bridge = try? await self.bridge() else { return try await launch(bundleID) }
+        _ = try await bridge.attach(bundleID: bundleID, restart: false)
+        Bridge.rememberApp(bundleID, on: device.udid)
+        return ActionResult(message: "activated \(bundleID) on \(device.name)")
+    }
+
     /// Terminates a running app.
     ///
     /// Reports `ok` when the app was not running to begin with: the postcondition

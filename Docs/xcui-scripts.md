@@ -203,9 +203,11 @@ mean a fresh page load, throwing away the state the script just navigated to.
     first;
   - web pages and live sessions: refused.
 
-  `activate()` does not restart an app the script launched or a Mac app that is
-  already running; it brings it forward without the options. On a simulator, an
-  app the script has not launched yet goes through `launch()` and its options.
+  `activate()` is XCUI's: it brings the app forward and does not restart an app
+  the script launched, a Mac app that is already running, or any app when no
+  options are set (on a simulator it uses the bridge's activate, not its
+  relaunch). On a simulator, an app the script has not launched yet while
+  options are set goes through `launch()` and its options.
 - The keyed subscript also accepts a substring of the label, ranked below every
   exact match. SwiftUI merges a row's texts into one element, so exact-only
   matching fails on the single most common real case. The cost is that a very

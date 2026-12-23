@@ -49,6 +49,12 @@ extension MacDriver {
         try await launch(locator, arguments: [], environment: [:])
     }
 
+    /// NSWorkspace hands back a running copy as-is, so a plain launch already
+    /// activates without restarting — and without raising it.
+    public func activate(_ locator: String) async throws -> ActionResult {
+        try await launch(locator)
+    }
+
     /// Arguments and an environment only reach a new process, and NSWorkspace
     /// hands back the running copy when there is one. Quitting it here is not
     /// this driver's call to make — it may hold someone's unsaved work — so a

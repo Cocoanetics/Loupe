@@ -266,7 +266,7 @@ extension AppBox {
     /// already running. A driver or surface that cannot deliver them throws
     /// rather than reporting a launch the options never reached.
     func launch() async throws -> ActionResult {
-        let result = try await launch(deliveringOptions: true)
+        let result = try await start(.launch)
         didLaunch = true
         return result
     }
@@ -277,21 +277,24 @@ extension AppBox {
     /// An app this script launched is running by definition, and a Mac can
     /// say whether one is. A simulator cannot without the bridge, so there an
     /// app the script did not launch goes through `launch()` and its options.
+    /// Without options there is nothing to deliver, so it is always activated.
     func activate() async throws -> ActionResult {
-        var running = didLaunch
-        if !running, target.surface == .mac, hasLaunchOptions {
+        var running = didLaunch || !hasLaunchOptions
+        if !running, target.surface == .mac {
             running = try await state() != "notRunning"
         }
-        let result = try await launch(deliveringOptions: !running)
+        let result = try await start(running ? .activate : .launch)
         didLaunch = true
         return result
     }
 
+    private enum Start { case launch, activate }
+
     private var hasLaunchOptions: Bool { !launchEnvironment.isEmpty || !launchArguments.isEmpty }
 
-    private func launch(deliveringOptions: Bool) async throws -> ActionResult {
+    private func start(_ mode: Start) async throws -> ActionResult {
         let driver = try await driver()
-        let options = deliveringOptions && hasLaunchOptions
+        let options = mode == .launch && hasLaunchOptions
         switch target.surface {
             case .mac, .sim:
                 // On a simulator the target names the device, so the app has to
@@ -302,8 +305,12 @@ extension AppBox {
                         "\(target) names a device, not an app — say which app to launch with "
                             + "XCUIApplication(bundleIdentifier: \"com.example.App\")")
                 }
+                let launcher = driver as? any AppLaunchingDriver
+                // A plain `.launch` restarts the app on a simulator with a
+                // bridge, which is exactly what activate must not do.
+                if mode == .activate, let launcher { return try await launcher.activate(identifier) }
                 guard options else { return try await Loupe.perform(.launch(identifier), on: driver) }
-                guard let launcher = driver as? any AppLaunchingDriver else {
+                guard let launcher else {
                     throw Self.optionsUnsupported(target, "cannot start \(identifier) with them")
                 }
                 return try await launcher.launch(
