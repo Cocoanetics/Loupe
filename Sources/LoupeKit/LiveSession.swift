@@ -97,14 +97,17 @@ public enum LiveSession {
         return cleaned.isEmpty ? "session" : cleaned
     }
 
-    public static func load(_ name: String) throws -> Descriptor {
-        let url = descriptorURL(name)
-        // Must match `save`'s date strategy, or every read fails silently and a
-        // perfectly healthy session looks like it never started.
+    /// Decode without sweeping stale files. All readers share `save`'s date format;
+    /// the caller decides whether it owns the descriptor and whether to remove it.
+    static func readDescriptor(at url: URL) throws -> Descriptor {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: url),
-            let descriptor = try? decoder.decode(Descriptor.self, from: data)
+        return try decoder.decode(Descriptor.self, from: Data(contentsOf: url))
+    }
+
+    public static func load(_ name: String) throws -> Descriptor {
+        let url = descriptorURL(name)
+        guard let descriptor = try? readDescriptor(at: url)
         else {
             throw LoupeError.targetNotFound(
                 "no live session named '\(name)' — start one with `loupe session open <target> --as \(name)`")
@@ -136,14 +139,11 @@ public enum LiveSession {
             let files = try? FileManager.default.contentsOfDirectory(
                 at: registryRoot, includingPropertiesForKeys: nil)
         else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         return
             files
             .filter { $0.pathExtension == "json" }
             .compactMap { url -> Descriptor? in
-                guard let data = try? Data(contentsOf: url),
-                    let descriptor = try? decoder.decode(Descriptor.self, from: data)
+                guard let descriptor = try? readDescriptor(at: url)
                 else { return nil }
                 guard descriptor.isAlive else {
                     try? FileManager.default.removeItem(at: url)

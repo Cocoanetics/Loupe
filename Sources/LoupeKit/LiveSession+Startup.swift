@@ -34,10 +34,7 @@ extension LiveSession {
 
     /// Read without `load`'s stale-file cleanup: another opener may own this name.
     private static func startupDescriptor(_ name: String, pid: Int32) -> Descriptor? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: descriptorURL(name)),
-              let descriptor = try? decoder.decode(Descriptor.self, from: data),
+        guard let descriptor = try? readDescriptor(at: descriptorURL(name)),
               descriptor.pid == pid else { return nil }
         return descriptor
     }
