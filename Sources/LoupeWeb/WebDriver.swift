@@ -79,6 +79,8 @@ public final class WebDriver: UIDriver {
     var navigator: NavigationCoordinator?
     var dialogHandler: DialogCoordinator?
     private var pendingNotes: [String] = []
+    /// Whether the latest navigation used a fallback because its page-state read timed out.
+    public private(set) var pageStateReadTimedOut = false
     private var didShutDown = false
 
     /// One-at-a-time gate. `capture(fullPage:)` resizes the web view and puts it
@@ -261,6 +263,7 @@ public final class WebDriver: UIDriver {
         let resolved = await Self.postNavigationURL(requested: url.absoluteString, deadline: deadline) {
             try await self.readPageState().url
         }
+        pageStateReadTimedOut = resolved.timedOut
         liveURL.value = resolved.url
         if resolved.timedOut {
             pendingNotes.append(

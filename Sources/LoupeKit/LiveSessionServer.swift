@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import LoupeCore
+import LoupeWeb
 
 /// Runs inside the session's own process: owns the real driver and answers
 /// requests until it is closed or goes idle.
@@ -50,6 +51,11 @@ public final class LiveSessionServer: @unchecked Sendable {
         let driver = try await MainActor.run { try Loupe.driver(for: target, options: options) }
         FileHandle.standardError.write(Data("Preparing session driver (including initial navigation)\n".utf8))
         try await driver.prepare()
+        if let web = driver as? WebDriver, await web.pageStateReadTimedOut {
+            let note = "Page-state read exceeded the navigation budget; using the requested URL. "
+                + "WebKit may still be unresponsive\n"
+            FileHandle.standardError.write(Data(note.utf8))
+        }
         self.driver = driver
 
         let listener = try bindLoopback()
