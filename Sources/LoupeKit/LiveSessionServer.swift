@@ -46,8 +46,9 @@ public final class LiveSessionServer: @unchecked Sendable {
     /// Binds, publishes the descriptor, and serves until closed. Never returns
     /// normally except on shutdown.
     public func run() async throws {
-        FileHandle.standardError.write(Data("Serving session '\(name)' for \(target)\n".utf8))
+        FileHandle.standardError.write(Data("Serving session '\(name)'\n".utf8))
         let driver = try await MainActor.run { try Loupe.driver(for: target, options: options) }
+        FileHandle.standardError.write(Data("Preparing session driver (including initial navigation)\n".utf8))
         try await driver.prepare()
         self.driver = driver
 

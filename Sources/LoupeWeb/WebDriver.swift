@@ -244,7 +244,6 @@ public final class WebDriver: UIDriver {
         guard let normalized = WebDriver.normalize(raw), let url = URL(string: normalized) else {
             throw LoupeError.targetNotFound("\(raw) is not a URL this driver can load")
         }
-        FileHandle.standardError.write(Data("Navigating to \(url.absoluteString)\n".utf8))
         let deadline = ContinuousClock.now.advanced(by: .seconds(navigationTimeout))
         try await navigator.awaitNavigation(
             timeout: navigationTimeout, describing: "loading \(url.absoluteString)"
@@ -259,8 +258,14 @@ public final class WebDriver: UIDriver {
             }
         }
         // Redirects mean the URL we asked for is not necessarily where we landed.
-        liveURL.value = await Self.postNavigationURL(requested: url.absoluteString, deadline: deadline) {
+        let resolved = await Self.postNavigationURL(requested: url.absoluteString, deadline: deadline) {
             try await self.readPageState().url
+        }
+        liveURL.value = resolved.url
+        if resolved.timedOut {
+            pendingNotes.append(
+                "the post-navigation page-state read exceeded the navigation budget; "
+                    + "using the requested URL. WebKit may still be unresponsive")
         }
     }
 

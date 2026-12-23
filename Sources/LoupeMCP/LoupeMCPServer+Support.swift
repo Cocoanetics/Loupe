@@ -100,34 +100,9 @@ extension LoupeMCPServer {
         child.standardError = handle
         defer { try? handle.close() }
         try child.run()
-        return try await Self.waitForSession(child, name: name, logURL: logURL)
-    }
-
-    // Leave time for the web driver's 30s navigation budget and process startup.
-    static let sessionStartupTimeout: Double = 45
-
-    static func waitForSession(
-        _ child: Process, name: String, logURL: URL,
-        timeout: Double = sessionStartupTimeout
-    ) async throws -> String {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
-        while ContinuousClock.now < deadline {
-            if let live = try? LiveSession.load(name) {
-                return "Session open. Use target \"@\(name)\" for \(live.target) in later calls, "
-                    + "then loupe_session_close when finished."
-            }
-            if !child.isRunning {
-                let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-                throw LoupeError.failed("session failed to start: \(log)")
-            }
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        let status = child.isRunning ? "still running" : "exited with status \(child.terminationStatus)"
-        if child.isRunning { child.terminate() }
-        let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
-        LiveSession.remove(name)
-        throw LoupeError.timeout(
-            "session '\(name)' did not come up within \(timeout)s (child \(status)). Child log:\n\(log)")
+        let live = try await LiveSession.waitForStartup(child, name: name, logURL: logURL)
+        return "Session open. Use target \"@\(name)\" for \(live.target) in later calls, "
+            + "then loupe_session_close when finished."
     }
 
     /// Path to this binary, so a session's child process is the same signed
