@@ -46,6 +46,53 @@ import Testing
         #expect(await driver.events == ["launch:com.example.Fixture"])
     }
 
+    @Test func activateAfterLaunchDoesNotRestartTheApp() async {
+        let driver = LaunchingDriver()
+        let outcome = await run(driver, """
+            app.launchEnvironment = ["FIXTURE_BACKEND": "local"]
+            app.launch()
+            app.activate()
+            """)
+        guard case .passed = outcome.result else {
+            Issue.record("expected launch() then activate() to pass, got \(outcome.result)")
+            return
+        }
+        #expect(await driver.events == [
+            "launch:com.example.Fixture args= env=FIXTURE_BACKEND=local",
+            "launch:com.example.Fixture"
+        ])
+    }
+
+    @Test func activateBeforeLaunchDeliversTheOptions() async {
+        let driver = LaunchingDriver()
+        let outcome = await run(driver, """
+            app.launchArguments = ["-fixture"]
+            app.activate()
+            """)
+        guard case .passed = outcome.result else {
+            Issue.record("expected activate() to pass, got \(outcome.result)")
+            return
+        }
+        #expect(await driver.events == ["launch:com.example.Fixture args=-fixture env="])
+    }
+
+    @Test func pagesAndSessionsRefuseOptions() async {
+        for target in ["web:https://example.com", "@phone"] {
+            let driver = LaunchingDriver()
+            let outcome = await run(driver, """
+                let other = XCUIApplication(target: "\(target)")
+                other.launchEnvironment = ["FIXTURE_BACKEND": "local"]
+                other.launch()
+                """)
+            guard case .failed(let message) = outcome.result else {
+                Issue.record("expected launch() on \(target) to fail, got \(outcome.result)")
+                continue
+            }
+            #expect(message.contains("launchEnvironment/launchArguments"))
+            #expect(await driver.events.isEmpty)
+        }
+    }
+
     @Test func driverThatCannotDeliverOptionsRefuses() async {
         let driver = PlainDriver()
         let outcome = await run(driver, """

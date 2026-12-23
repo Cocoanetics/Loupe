@@ -262,11 +262,36 @@ extension AppBox {
     ///
     /// `launchEnvironment` and `launchArguments` only reach a process Loupe
     /// starts itself, so with either set the driver has to start a new one
-    /// with them. A driver that cannot, or an app it cannot restart, throws
+    /// with them: a simulator restarts the app, a Mac refuses one that is
+    /// already running. A driver or surface that cannot deliver them throws
     /// rather than reporting a launch the options never reached.
     func launch() async throws -> ActionResult {
+        let result = try await launch(deliveringOptions: true)
+        didLaunch = true
+        return result
+    }
+
+    /// XCUI's `activate()` brings a running app forward and never restarts
+    /// it; only an app that is not running yet is launched, options and all.
+    ///
+    /// An app this script launched is running by definition, and a Mac can
+    /// say whether one is. A simulator cannot without the bridge, so there an
+    /// app the script did not launch goes through `launch()` and its options.
+    func activate() async throws -> ActionResult {
+        var running = didLaunch
+        if !running, target.surface == .mac, hasLaunchOptions {
+            running = try await state() != "notRunning"
+        }
+        let result = try await launch(deliveringOptions: !running)
+        didLaunch = true
+        return result
+    }
+
+    private var hasLaunchOptions: Bool { !launchEnvironment.isEmpty || !launchArguments.isEmpty }
+
+    private func launch(deliveringOptions: Bool) async throws -> ActionResult {
         let driver = try await driver()
-        defer { didLaunch = true }
+        let options = deliveringOptions && hasLaunchOptions
         switch target.surface {
             case .mac, .sim:
                 // On a simulator the target names the device, so the app has to
@@ -277,24 +302,30 @@ extension AppBox {
                         "\(target) names a device, not an app — say which app to launch with "
                             + "XCUIApplication(bundleIdentifier: \"com.example.App\")")
                 }
-                if launchEnvironment.isEmpty && launchArguments.isEmpty {
-                    return try await Loupe.perform(.launch(identifier), on: driver)
-                }
+                guard options else { return try await Loupe.perform(.launch(identifier), on: driver) }
                 guard let launcher = driver as? any AppLaunchingDriver else {
-                    throw LoupeError.unsupported(
-                        "launchEnvironment/launchArguments were set, but \(target) cannot start "
-                            + "\(identifier) with them. Drop them, or launch it yourself.")
+                    throw Self.optionsUnsupported(target, "cannot start \(identifier) with them")
                 }
                 return try await launcher.launch(
                     identifier, arguments: launchArguments, environment: launchEnvironment)
             case .web:
+                if options { throw Self.optionsUnsupported(target, "is a page, not a process") }
                 // The driver loaded the page when it was prepared; re-navigating
                 // makes `launch()` mean the same thing it does elsewhere — start
                 // from the top.
                 return try await Loupe.perform(.navigate(target.locator), on: driver)
             case .live:
+                if options {
+                    throw Self.optionsUnsupported(target, "attaches to a session that is already running")
+                }
                 return ActionResult(message: "attached to session \(target.locator)")
         }
+    }
+
+    private static func optionsUnsupported(_ target: Target, _ reason: String) -> LoupeError {
+        LoupeError.unsupported(
+            "launchEnvironment/launchArguments were set, but \(target) \(reason). "
+                + "Drop them, or launch it yourself.")
     }
 
     func terminate() async throws -> ActionResult {

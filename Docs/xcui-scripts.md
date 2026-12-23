@@ -193,10 +193,19 @@ mean a fresh page load, throwing away the state the script just navigated to.
   half.
 - Activation goes through AX, so the app never comes forward and nothing moves on
   screen.
-- `launch()` attaches to a running app rather than starting a fresh one.
-  `launchEnvironment` / `launchArguments` only apply when Loupe starts the
-  process, and setting them then attaching to something already running throws
-  rather than silently ignoring them.
+- `launch()` attaches to a running app rather than starting a fresh one, unless
+  `launchEnvironment` / `launchArguments` are set. Those only reach a process
+  Loupe starts, so then each surface either delivers them or throws — never
+  silently ignores them:
+  - simulator: the app is restarted with them, discarding the state of a running
+    copy;
+  - Mac: a running app is refused (quitting it could lose unsaved work) — quit it
+    first;
+  - web pages and live sessions: refused.
+
+  `activate()` does not restart an app the script launched or a Mac app that is
+  already running; it brings it forward without the options. On a simulator, an
+  app the script has not launched yet goes through `launch()` and its options.
 - The keyed subscript also accepts a substring of the label, ranked below every
   exact match. SwiftUI merges a row's texts into one element, so exact-only
   matching fails on the single most common real case. The cost is that a very
