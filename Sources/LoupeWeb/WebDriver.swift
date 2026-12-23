@@ -244,6 +244,8 @@ public final class WebDriver: UIDriver {
         guard let normalized = WebDriver.normalize(raw), let url = URL(string: normalized) else {
             throw LoupeError.targetNotFound("\(raw) is not a URL this driver can load")
         }
+        FileHandle.standardError.write(Data("Navigating to \(url.absoluteString)\n".utf8))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(navigationTimeout))
         try await navigator.awaitNavigation(
             timeout: navigationTimeout, describing: "loading \(url.absoluteString)"
         ) {
@@ -257,10 +259,8 @@ public final class WebDriver: UIDriver {
             }
         }
         // Redirects mean the URL we asked for is not necessarily where we landed.
-        if let state = try? await readPageState() {
-            liveURL.value = state.url
-        } else {
-            liveURL.value = url.absoluteString
+        liveURL.value = await Self.postNavigationURL(requested: url.absoluteString, deadline: deadline) {
+            try await self.readPageState().url
         }
     }
 

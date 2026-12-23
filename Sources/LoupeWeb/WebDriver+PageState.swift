@@ -7,6 +7,19 @@ import WebKit
 
 extension WebDriver {
 
+    /// The optional redirect read shares navigation's budget. Deadline abandons
+    /// an unanswered WebKit callback; a late reply cannot overwrite the fallback.
+    nonisolated static func postNavigationURL(
+        requested: String, deadline: ContinuousClock.Instant,
+        read: @escaping @Sendable () async throws -> String
+    ) async -> String {
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard remaining > .zero else { return requested }
+        let seconds = Double(remaining.components.seconds)
+            + Double(remaining.components.attoseconds) / 1e18
+        return (try? await Deadline.run(seconds: seconds, "reading the page URL", read)) ?? requested
+    }
+
     /// What the page says about itself. Cheap enough to poll.
     struct PageState: Decodable, Sendable {
         var readyState: String
