@@ -59,7 +59,7 @@ import Testing
         }
         #expect(await driver.events == [
             "launch:com.example.Fixture args= env=FIXTURE_BACKEND=local",
-            "activate:com.example.Fixture"
+            "activate:com.example.Fixture args= env=FIXTURE_BACKEND=local"
         ])
     }
 
@@ -70,10 +70,10 @@ import Testing
             Issue.record("expected activate() to pass, got \(outcome.result)")
             return
         }
-        #expect(await driver.events == ["activate:com.example.Fixture"])
+        #expect(await driver.events == ["activate:com.example.Fixture args= env="])
     }
 
-    @Test func activateBeforeLaunchDeliversTheOptions() async {
+    @Test func activateHandsTheOptionsToTheDriver() async {
         let driver = LaunchingDriver()
         let outcome = await run(driver, """
             app.launchArguments = ["-fixture"]
@@ -83,7 +83,7 @@ import Testing
             Issue.record("expected activate() to pass, got \(outcome.result)")
             return
         }
-        #expect(await driver.events == ["launch:com.example.Fixture args=-fixture env="])
+        #expect(await driver.events == ["activate:com.example.Fixture args=-fixture env="])
     }
 
     @Test func pagesAndSessionsRefuseOptions() async {
@@ -136,15 +136,21 @@ private actor LaunchingDriver: AppLaunchingDriver {
 
     func launch(_ app: String, arguments: [String], environment: [String: String]) throws
         -> ActionResult {
-        let env = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
-        events.append(
-            "launch:\(app) args=\(arguments.joined(separator: " ")) env=\(env.joined(separator: ","))")
+        events.append(Self.event("launch", app, arguments, environment))
         return ActionResult(message: "launched \(app)")
     }
 
-    func activate(_ app: String) throws -> ActionResult {
-        events.append("activate:\(app)")
+    func activate(_ app: String, arguments: [String], environment: [String: String]) throws
+        -> ActionResult {
+        events.append(Self.event("activate", app, arguments, environment))
         return ActionResult(message: "activated \(app)")
+    }
+
+    private static func event(
+        _ verb: String, _ app: String, _ arguments: [String], _ environment: [String: String]
+    ) -> String {
+        let env = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        return "\(verb):\(app) args=\(arguments.joined(separator: " ")) env=\(env.joined(separator: ","))"
     }
 }
 

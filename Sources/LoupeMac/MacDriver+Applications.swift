@@ -50,9 +50,13 @@ extension MacDriver {
     }
 
     /// NSWorkspace hands back a running copy as-is, so a plain launch already
-    /// activates without restarting — and without raising it.
-    public func activate(_ locator: String) async throws -> ActionResult {
-        try await launch(locator)
+    /// activates without restarting — and without raising it. A stopped app is
+    /// started with the options.
+    public func activate(
+        _ locator: String, arguments: [String], environment: [String: String]
+    ) async throws -> ActionResult {
+        if Self.isRunning(try applicationURL(for: locator)) { return try await launch(locator) }
+        return try await launch(locator, arguments: arguments, environment: environment)
     }
 
     /// Arguments and an environment only reach a new process, and NSWorkspace

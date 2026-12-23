@@ -804,7 +804,7 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-keyboard-windows-20261212-1"
+    static let revision = "loupe-activate-options-20261223-1"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -1060,11 +1060,22 @@ private final class AppSession {
     }
 
     /// Attach to something already running, without restarting it — the common
-    /// case when a script is inspecting a state the user set up.
+    /// case when a script is inspecting a state the user set up. Options only
+    /// reach a copy this starts, so they apply when nothing is running.
     private func activate(_ request: Request) throws -> [String: Any] {
         let identifier = try request.string("bundleID")
         let app = XCUIApplication(bundleIdentifier: identifier)
-        if app.state == .notRunning { app.launch() } else { app.activate() }
+        if app.state == .notRunning {
+            if let environment = request.body["environment"] as? [String: String] {
+                app.launchEnvironment = environment
+            }
+            if let arguments = request.body["arguments"] as? [String] {
+                app.launchArguments = arguments
+            }
+            app.launch()
+        } else {
+            app.activate()
+        }
         self.app = app
         self.bundleID = identifier
         return ["ok": app.wait(for: .runningForeground, timeout: 30), "state": app.state.rawValue]

@@ -272,18 +272,11 @@ extension AppBox {
     }
 
     /// XCUI's `activate()` brings a running app forward and never restarts
-    /// it; only an app that is not running yet is launched, options and all.
-    ///
-    /// An app this script launched is running by definition, and a Mac can
-    /// say whether one is. A simulator cannot without the bridge, so there an
-    /// app the script did not launch goes through `launch()` and its options.
-    /// Without options there is nothing to deliver, so it is always activated.
+    /// it; only an app that is not running is started, options and all. The
+    /// driver decides which, from the device rather than from whether this
+    /// script launched it: an app that has quit since then is not running.
     func activate() async throws -> ActionResult {
-        var running = didLaunch || !hasLaunchOptions
-        if !running, target.surface == .mac {
-            running = try await state() != "notRunning"
-        }
-        let result = try await start(running ? .activate : .launch)
+        let result = try await start(.activate)
         didLaunch = true
         return result
     }
@@ -294,7 +287,7 @@ extension AppBox {
 
     private func start(_ mode: Start) async throws -> ActionResult {
         let driver = try await driver()
-        let options = mode == .launch && hasLaunchOptions
+        let options = hasLaunchOptions
         switch target.surface {
             case .mac, .sim:
                 // On a simulator the target names the device, so the app has to
@@ -308,7 +301,10 @@ extension AppBox {
                 let launcher = driver as? any AppLaunchingDriver
                 // A plain `.launch` restarts the app on a simulator with a
                 // bridge, which is exactly what activate must not do.
-                if mode == .activate, let launcher { return try await launcher.activate(identifier) }
+                if mode == .activate, let launcher {
+                    return try await launcher.activate(
+                        identifier, arguments: launchArguments, environment: launchEnvironment)
+                }
                 guard options else { return try await Loupe.perform(.launch(identifier), on: driver) }
                 guard let launcher else {
                     throw Self.optionsUnsupported(target, "cannot start \(identifier) with them")
