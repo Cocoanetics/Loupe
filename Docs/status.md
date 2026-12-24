@@ -72,6 +72,35 @@ wrong, and the retest is worth recording: `setValue` on the username plus a
 typed password enabled Sign In, so a successful `setValue` does reach the
 binding and re-run validation.)
 
+**Both readings were half right** (macOS 27.2.1, 2026-12-24). On a background
+SwiftUI form with a `TextField`, a `SecureField` and a Save button disabled
+until both bindings hold text — once in a `WindowGroup`, once in a `Settings`
+window where no field had focus — measured through the accessibility API with
+the frontmost app checked after every step:
+
+| Action | What the field shows | The binding |
+| --- | --- | --- |
+| `AXValue` write, field has keyboard focus | the value | updated |
+| `AXValue` write, field does not | the value, or masks | unchanged — also after a later focus, `AXConfirm` and blur |
+| `AXFocused` set on the field | text selected | — (focus moves, app not activated) |
+| keys posted to the process after that | the typed text | updated; Save enables |
+| `AXConfirm` | — | unchanged; `onSubmit` runs |
+| Tab posted from a field that has focus | — | focus moves to the next field |
+| Tab or Shift-Tab posted with no field focused | — | no field takes focus |
+
+So `setValue` reaches the binding of the field that has focus and no other —
+which fits the login screen above, if its username field had focus. The secure
+field no longer reads back empty as it did there: it shows one mask character
+(U+F79A) per UTF-16 unit, focused or not and committed or not. That character
+prints as nothing, so the value looks empty in a terminal, and `setValue` used to
+report the masks as the app having "reformatted" the value. It now checks a
+secure field for length and claims nothing more. A
+`SecureField` offers only `AXShowMenu` and `AXConfirm`, no `AXPress`, so
+`typeText` used to fail its focus check there; it now sets `AXFocused`, and
+`focus:` and `confirm:` are steps of their own. Typing into a focused secure
+field did not turn on Secure Event Input for the session, so the user's
+keyboard was unaffected.
+
 **Logged into and navigated a real SwiftUI app.** Signed into a real SwiftUI Mac app with
 its documented dev credentials and walked all 14 sidebar sections, each verified
 by the window title changing (Queue, Content Browser, Worksheet, Organizations,

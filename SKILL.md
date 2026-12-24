@@ -241,13 +241,22 @@ the field said success while the app kept its original value and saved that
 instead. `setValue` therefore reports what the field now reads and stops short
 of claiming the app took it.
 
+SwiftUI makes this concrete. A write reaches a field's binding only while that
+field has keyboard focus. Written to any other field, the value shows and the
+model never sees it — not after a later focus, `confirm:` or blur either — so a
+Save button the model enables stays disabled. A `SecureField` cannot be pressed
+into focus at all: it offers no `AXPress`. `focus:<field>` gives it keyboard
+focus from the background with `AXFocused`, and what you `type:` then reaches
+the model; in a script, `typeText` does the focusing itself.
+
 What to do about it:
 
 - **Prefer values the app supplies itself.** Selecting the right row first, so a
   form opens pre-filled, is more reliable than typing the same value in — there
   is nothing to be silently rejected. Write only the fields you must.
 - **Verify against something the app produced**: a confirmation, a total that
-  moved, a list row that appeared. Those come from its model. The field does not.
+  moved, a list row that appeared, a Save button that enabled. Those come from
+  its model. The field does not.
 - **Typing is not automatically safer.** Into a formatted field it can be worse:
   typing `5555` into one currency field yielded `$ 55,00`, because the formatter
   consumed the keystrokes its own way.
