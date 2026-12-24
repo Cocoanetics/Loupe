@@ -195,6 +195,15 @@ public enum UIAction: Sendable {
     /// macOS: type only while `nativeIdentity`, when set, is still the focused
     /// object at `node`. Reject instead of dropping the target or writing a value.
     case typeInto(node: String, text: String, nativeIdentity: String? = nil)
+    /// macOS: give an element keyboard focus by setting `AXFocused` on it — what
+    /// Tab and VoiceOver do — without activating the app or moving the pointer.
+    /// A text field selects its existing text, as it does for Tab, so typing
+    /// afterwards replaces it.
+    case focus(node: String)
+    /// macOS: perform `AXConfirm`, the accessibility form of pressing Return in
+    /// an element. It submits what a field holds; it does not make the app accept
+    /// a value that ``setValue(node:value:)`` wrote.
+    case confirm(node: String)
     /// A named key: `return`, `tab`, `escape`, `delete`, `up`, `down`, `left`,
     /// `right`, `space`, or `cmd+s`-style combinations.
     case key(String)

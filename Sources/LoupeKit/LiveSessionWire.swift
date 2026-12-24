@@ -204,9 +204,10 @@ extension LiveSession {
                 // showMenu and cursorRightClick get kinds of their own rather than
                 // flags on press/cursorclick: an older server decodes an unknown
                 // kind to nil and refuses it, where a flag it did not know would be
-                // dropped and run a press or a left click instead.
+                // dropped and run a press or a left click instead. focus and
+                // confirm likewise, so neither can arrive as a press.
                 case .press(let target), .scrollTo(let target), .showMenu(let target),
-                    .doubleTap(let target):
+                    .doubleTap(let target), .focus(let target), .confirm(let target):
                     kind = Self.nodeVerbName(for: action)
                     node = target
                 case .longPress(let target, let seconds):
@@ -263,6 +264,8 @@ extension LiveSession {
                 case .scrollTo: return "scrollto"
                 case .showMenu: return "showMenu"
                 case .doubleTap: return "doubleTap"
+                case .focus: return "focus"
+                case .confirm: return "confirm"
                 default: return ""
             }
         }
@@ -324,6 +327,8 @@ extension LiveSession {
                         x: x, y: y,
                         space: text.flatMap { CoordinateSpace(rawValue: $0) } ?? .windowPoints)
                 case "doubleTap": return node.map { .doubleTap(node: $0) }
+                case "focus": return node.map { .focus(node: $0) }
+                case "confirm": return node.map { .confirm(node: $0) }
                 case "longPress":
                     guard let node, let timeout else { return nil }
                     return .longPress(node: node, duration: timeout)
