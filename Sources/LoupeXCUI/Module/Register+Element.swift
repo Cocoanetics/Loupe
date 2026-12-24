@@ -118,8 +118,8 @@ extension XCUIModule {
         }
 
         // Not XCUI. There the idiom is select-all-then-type; assigning the value
-        // is faster and more reliable through accessibility. macOS refuses it on
-        // secure fields, and says so.
+        // is faster through accessibility, but sets only what the field shows:
+        // see ``ElementBox/setText(_:)``.
         interpreter.bridges["func XCUIElement.setText(_:)"] = .method { receiver, args in
             let element = try Boxing.element(receiver, "setText(_:)")
             let text = try Boxing.string(args.first ?? .void, "setText(_:)")

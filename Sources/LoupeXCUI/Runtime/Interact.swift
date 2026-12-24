@@ -15,76 +15,6 @@ extension ElementBox {
         return try await run(.press(node: node.id))
     }
 
-    /// XCUI types into the element, which implies focusing it first.
-    func typeText(_ text: String) async throws -> ActionResult {
-        let node = try await resolve()
-        if try LiveSession.underlyingTarget(of: app.target).surface == .mac {
-            try await verifyKeyboardFocus(on: node)
-            // AXValue writes can bypass SwiftUI bindings. A typing failure must
-            // stay a failure, even when setting the displayed value would work.
-            // The token is from the first resolution. The check above re-describes,
-            // which rebuilds the path cache, so delivery must not look the field
-            // up by path alone.
-            return try await run(
-                .typeInto(node: node.id, text: text, nativeIdentity: node.nativeIdentity))
-        }
-        if !node.focused {
-            // Focus by pressing. Plenty of text fields do not advertise AXPress,
-            // so a failure here is expected rather than exceptional.
-            _ = try? await run(.press(node: node.id))
-        }
-        do {
-            return try await run(.type(text))
-        } catch {
-            // Nothing had focus and the field would not take a press. Setting
-            // the value directly is the only route left, and it is the right one
-            // often enough to be worth trying before giving up — except on
-            // secure fields, where macOS refuses it outright.
-            let existing = node.value ?? ""
-            guard !(node.rawRole ?? "").localizedCaseInsensitiveContains("Secure") else {
-                throw LoupeError.failed(
-                    "could not type into \(description): it took neither focus nor a value. "
-                        + "Secure fields must be focused first — click the field, or press Tab to it.")
-            }
-            return try await run(.setValue(node: node.id, value: existing + text))
-        }
-    }
-
-    private func verifyKeyboardFocus(on node: UINode) async throws {
-        do {
-            if !node.focused {
-                _ = try await run(.press(node: node.id))
-            }
-            // A successful press may act through an ancestor or do nothing.
-            // Re-read even an already-focused field. This describe rebuilds the
-            // path cache, and another focused field can share the path,
-            // identifier, and role. Delivery keeps the first resolution's
-            // native object and compares that with keyboard focus.
-            let current = try await resolve()
-            guard current.id == node.id, current.identifier == node.identifier,
-                current.role == node.role, current.rawRole == node.rawRole,
-                current.focused else {
-                throw LoupeError.failed("the resolved field changed or does not have keyboard focus")
-            }
-        } catch {
-            throw LoupeError.failed(
-                "could not verify keyboard focus on \(description) (\(node.id)) in \(app.target). "
-                    + "No text was sent. Focus this field first — click it or press Tab to it — "
-                    + "then retry typeText. \(error.localizedDescription)")
-        }
-    }
-
-    /// Replace the value outright.
-    ///
-    /// Not XCUI — there the idiom is select-all then type. Direct assignment is
-    /// both faster and more reliable on an accessibility tree, so it is exposed
-    /// rather than emulated. macOS refuses it on secure text fields; the error
-    /// says so.
-    func setText(_ text: String) async throws -> ActionResult {
-        let node = try await resolve()
-        return try await run(.setValue(node: node.id, value: text))
-    }
-
     /// Ask the app to bring the element into view.
     ///
     /// XCUI scrolls implicitly before interacting and offers no way to say
@@ -242,7 +172,7 @@ extension ElementBox {
         return capture.png
     }
 
-    private func run(_ action: UIAction) async throws -> ActionResult {
+    func run(_ action: UIAction) async throws -> ActionResult {
         try await Loupe.perform(action, on: try await app.driver())
     }
 }

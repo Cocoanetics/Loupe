@@ -48,6 +48,7 @@ import Testing
         let driver = TextEntryDriver(secure: secure, behavior: .pressFails)
         expectFocusFailure(await run(driver))
         await expectUnchanged(driver)
+        #expect(await driver.events.contains("focus w0/f1"))
         #expect(await driver.events.contains("press w0/f1"))
     }
 
@@ -56,7 +57,7 @@ import Testing
         let driver = TextEntryDriver(secure: secure, behavior: .pressDoesNothing)
         expectFocusFailure(await run(driver, secureQuery: secure))
         await expectUnchanged(driver)
-        #expect(await driver.events == ["describe", "press w0/f1", "describe"])
+        #expect(await driver.events == ["describe", "focus w0/f1", "press w0/f1", "describe"])
     }
 
     @Test(arguments: [false, true])
@@ -67,8 +68,41 @@ import Testing
             Issue.record("expected typing to pass, got \(outcome.result)")
             return
         }
-        #expect(await driver.events == ["describe", "press w0/f1", "describe", "verify w0/f1", "type"])
+        #expect(await driver.events == [
+            "describe", "focus w0/f1", "press w0/f1", "describe", "verify w0/f1", "type"
+        ])
         #expect(await driver.fields.map(\.value) == ["metadata", "seedsynthetic-canary"])
+    }
+
+    /// A SwiftUI SecureField offers AXShowMenu and AXConfirm, no AXPress, so
+    /// AXFocused is the only way in. Nothing is pressed once it works.
+    @Test(arguments: [false, true], [false, true])
+    func axFocusedReachesAFieldWithoutPress(_ secure: Bool, _ live: Bool) async throws {
+        let driver = TextEntryDriver(secure: secure, behavior: .focusAcquiresFocus, wireTransport: live)
+        let name = "typing-\(UUID().uuidString)"
+        var target = self.target
+        if live {
+            try LiveSession.save(
+                .init(name: name, target: target.description, port: 1,
+                      token: "unused", pid: ProcessInfo.processInfo.processIdentifier))
+            target = Target(surface: .live, locator: name)
+        }
+        defer { if live { LiveSession.remove(name) } }
+        let outcome = await run(driver, secureQuery: secure, on: target)
+        guard case .passed = outcome.result else {
+            Issue.record("expected typing to pass, got \(outcome.result)")
+            return
+        }
+        #expect(await driver.events == ["describe", "focus w0/f1", "describe", "verify w0/f1", "type"])
+        #expect(await driver.fields.map(\.value) == ["metadata", "seedsynthetic-canary"])
+    }
+
+    @Test(arguments: [false, true])
+    func acceptedFocusMustActuallyMoveFocus(_ secure: Bool) async {
+        let driver = TextEntryDriver(secure: secure, behavior: .focusDoesNothing)
+        expectFocusFailure(await run(driver, secureQuery: secure))
+        await expectUnchanged(driver)
+        #expect(await driver.events == ["describe", "focus w0/f1", "describe"])
     }
 
     @Test(arguments: [false, true])
@@ -167,6 +201,9 @@ private actor TextEntryDriver: UIDriver {
         case pressFails, pressDoesNothing, acquiresFocus, alreadyFocused
         case focusLost, describeFails, replacesTarget, typingFails
         case focusChangesBeforeTyping, replacesNativeIdentity
+        /// AXFocused is settable: setting it moves focus, or is accepted and
+        /// moves nothing. Every other behavior refuses it, leaving the press.
+        case focusAcquiresFocus, focusDoesNothing
     }
 
     nonisolated let targetDescription = "mac:fixture#Credentials"
@@ -233,6 +270,8 @@ private actor TextEntryDriver: UIDriver {
         switch try deliveredAction(received) {
             case .press(let id):
                 try press(id)
+            case .focus(let id):
+                try focus(id)
             case .typeInto(let id, let text, let nativeIdentity):
                 try typeInto(id, text: text, nativeIdentity: nativeIdentity)
             case .type(let text):
@@ -255,6 +294,19 @@ private actor TextEntryDriver: UIDriver {
         if behavior == .acquiresFocus {
             fields[0].focused = false
             fields[1].focused = true
+        }
+    }
+
+    private func focus(_ id: String) throws {
+        events.append("focus \(id)")
+        switch behavior {
+            case .focusAcquiresFocus:
+                fields[0].focused = false
+                fields[1].focused = true
+            case .focusDoesNothing:
+                break
+            default:
+                throw LoupeError.unsupported("field cannot take keyboard focus: its AXFocused is not settable")
         }
     }
 
