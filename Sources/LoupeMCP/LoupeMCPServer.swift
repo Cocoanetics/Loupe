@@ -234,8 +234,8 @@ public actor LoupeMCPServer {
     ///   The result reports what the field reads afterwards. That is the field,
     ///   not proof the app committed the value — an app can update the control,
     ///   reformat what you wrote, and still keep its own. SwiftUI keeps a write
-    ///   to a field without keyboard focus out of its model entirely; `focus:` it
-    ///   and type instead. When it matters, check what the app produced (a
+    ///   to a field that is not being edited out of its model entirely; `focus:`
+    ///   it and type instead. When it matters, check what the app produced (a
     ///   confirmation, a button that enabled), and prefer letting the app fill a
     ///   value over writing it yourself.
     /// - Parameter showMenu: Element id, identifier or label whose context menu to open (macOS),

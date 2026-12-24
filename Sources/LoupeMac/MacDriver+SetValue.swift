@@ -39,10 +39,12 @@ extension MacDriver {
         // What it read before, so the check can look for a *change* rather than
         // for an exact match.
         let before = AXAPI.scalarDescription(element, kAXValueAttribute) ?? ""
-        // Measured: SwiftUI binds a text field's AXValue write only while it has focus.
+        // Measured: SwiftUI binds a text field's AXValue write only while the field is being
+        // edited. One edited in a window that is not the app's main one does not read as
+        // focused, so this states the rule rather than what became of the write.
         let caveat = AXAPI.string(element, kAXRoleAttribute) == kAXTextFieldRole && !hasKeyboardFocus(element)
-            ? " It did not have keyboard focus, and SwiftUI keeps a write to such a field out of its model: "
-                + "focus:<element> first, or type into it."
+            ? " It did not have keyboard focus, and SwiftUI keeps a write to a field that is not being "
+                + "edited out of its model: focus:<element> first, or type into it."
             : ""
 
         let error = AXAPI.set(element, kAXValueAttribute, value as CFTypeRef)

@@ -89,7 +89,7 @@ extension ElementBox {
     /// Not XCUI — there the idiom is select-all then type. Direct assignment is
     /// faster on an accessibility tree, so it is exposed rather than emulated.
     /// It sets what the field shows: SwiftUI keeps it out of the model unless
-    /// the field has keyboard focus, and a secure field shows only masks.
+    /// the field is being edited, and a secure field shows only masks.
     func setText(_ text: String) async throws -> ActionResult {
         let node = try await resolve()
         return try await run(.setValue(node: node.id, value: text))

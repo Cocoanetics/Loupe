@@ -69,7 +69,7 @@ public struct XCUIModule: BuiltinModule {
         """
         typeText(_:) on macOS focuses an unfocused field itself, with AXFocused \
         as Tab would — so its existing text is selected and the typing replaces \
-        it — and presses it only when AXFocused cannot be set. Focus is verified \
+        it — and presses it only when that does not move focus. Focus is verified \
         before the first character; a field that will not take it raises, and \
         nothing is written through AXValue instead.
         """,

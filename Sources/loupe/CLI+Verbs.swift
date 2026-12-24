@@ -100,7 +100,7 @@ struct SetCommand: VerbCommand {
             Write {{NAME}} as the value to read it from the environment instead of \
             the command line, so a secret never lands in argv. A secure text field \
             shows only mask characters, so a write to one is checked for length \
-            alone, and SwiftUI keeps a write to a field without keyboard focus out of \
+            alone, and SwiftUI keeps a write to a field that is not being edited out of \
             its model: for those, `loupe act --step focus:<field> --step type:<text>`.
             """)
 
