@@ -470,24 +470,51 @@ acting on a disabled control is a no-op that reports success.
 ### Secure fields need typing
 
 `setValue` writes straight to an element's accessibility value: atomic, full
-Unicode, no focus required, and it does reach a SwiftUI `@State` binding — a
-form's validation re-runs and dependent buttons enable, verified on a real
-SwiftUI login screen.
+Unicode, no keystrokes. Whether the app *takes* the value is a separate
+question. Measured on a background SwiftUI form (macOS 27.2), a write reaches a
+field's `@State` binding only while that field is being edited: it has focus in
+its window. Written to any other field, the value shows and the model never sees
+it, not after a later focus, `confirm:` or blur either: the form's validation
+does not re-run and the buttons it enables stay disabled.
 
-The exception is **secure text fields**. macOS refuses to expose or set their
-value, so the write appears to succeed and the field still reads back empty.
-Loupe treats that as a failure rather than reporting success:
+**Secure text fields** add a second problem: macOS never reads their text back,
+only mask characters, and those appear whether or not the model took the value.
+The length is all Loupe can check there, and it says so. A field that does not
+show as many masks as were written is a failure rather than a success:
 
 ```
-Error: AXValue on AXTextField 'Password' was accepted but the element now reads ''
-instead of '…' — the app reformatted or rejected the value.
+Error: AXValue on AXTextField 'Password' was accepted, but the secure text field does not
+show as many mask characters as were written, so the app did not take it as written. …
 ```
 
-Type into those instead — real key events go through the normal input path:
+Type into those instead — real key events go through the normal input path. A
+SwiftUI `SecureField` advertises `AXShowMenu` and `AXConfirm` but no `AXPress`,
+so it cannot be pressed into focus. `focus:` gives an element keyboard focus by
+setting `AXFocused`, the attribute Tab and VoiceOver move: the app stays in the
+background, the pointer stays put, and the keys typed next reach the binding. It
+makes the element's window the app's main one first, because that is the window
+keys go to. A panel does not become main, so raise it before focusing a field in
+it: `loupe window raise` does not activate the app either. `confirm:` is
+`AXConfirm`, the field's Return, which runs its `onSubmit`:
 
 ```bash
-loupe act mac:MyApp --step 'set:login.username=demo' --step 'key:tab' --step 'type:{{APP_PASSWORD}}'
+loupe act mac:MyApp --step 'focus:login.username' --step 'type:demo' \
+  --step 'focus:login.password' --step 'type:{{APP_PASSWORD}}' --step 'confirm:login.password'
 ```
+
+Taking focus selects a field's text, as Tab does, so typing replaces it. In a
+script, `typeText(_:)` focuses the field this way by itself, checks that focus
+arrived before the first character, and fails rather than fall back to an
+AXValue write. `confirm:` commits nothing on its own: a value `setValue` wrote
+to an unfocused field stays out of the model through it.
+
+What does not work in the background: `key:tab` only moves focus onward from a
+field that already has it; `key:cmd+a` is refused, because ⌘-shortcuts go
+through the menu bar and a background app's Select All is disabled; and a
+synthetic click is dropped, while `cursorclick:` is a real one that activates the
+app and moves the pointer. Whichever way a value goes in, check what it was
+supposed to change — a Save button that enables, a total that moves — not the
+field.
 
 This is also why `setValue` verifies by reading back: without it, a password
 field would silently stay empty and the failure would surface much later as a

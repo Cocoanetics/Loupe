@@ -98,9 +98,10 @@ struct SetCommand: VerbCommand {
         abstract: "Set an element's value directly, without keystrokes.",
         discussion: """
             Write {{NAME}} as the value to read it from the environment instead of \
-            the command line, so a secret never lands in argv. Secure text fields \
-            refuse this — macOS will not let accessibility set them — so type into \
-            those instead.
+            the command line, so a secret never lands in argv. A secure text field \
+            shows only mask characters, so a write to one is checked for length \
+            alone, and SwiftUI keeps a write to a field that is not being edited out of \
+            its model: for those, `loupe act --step focus:<field> --step type:<text>`.
             """)
 
     @Argument(help: "Element to set, optionally after the target.") var element: String

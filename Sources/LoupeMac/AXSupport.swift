@@ -116,6 +116,15 @@ enum AXAPI {
         return size
     }
 
+    /// A text element's selection. Readable on a secure field, whose characters
+    /// are not.
+    static func selectedTextRange(_ element: AXUIElement) -> CFRange? {
+        guard let box = axValue(element, kAXSelectedTextRangeAttribute) else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(box, .cfRange, &range) else { return nil }
+        return range
+    }
+
     /// The `AXValue` box an attribute is wrapped in — geometry never comes back
     /// as a plain `CGPoint` or `CGSize`, only as one of these.
     private static func axValue(_ element: AXUIElement, _ attribute: String) -> AXValue? {

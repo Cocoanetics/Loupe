@@ -33,8 +33,8 @@ extension WebDriver {
                 return try await click(x: x, y: y, in: space, viaCursor: viaCursor)
             case .type(let text):
                 return try await runAction(WebScripts.type(text: text))
-            case .typeInto:
-                throw LoupeError.unsupported("typeInto requires native macOS keyboard focus verification")
+            case .typeInto, .focus, .confirm:
+                throw Self.keyboardFocusRefusal(action)
             case .showMenu, .cursorRightClick, .doubleTap, .longPress, .cursorDoubleClick:
                 throw Self.gestureRefusal(action)
             case .key(let combo):
@@ -76,10 +76,20 @@ extension WebDriver {
                     "terminating '\(what)' — call shutdown() to close this web view, or use a mac: target "
                         + "to quit an application.")
 
-            case .press, .setValue, .click, .type, .typeInto, .key, .scrollTo, .scroll, .showMenu,
-                .cursorRightClick, .doubleTap, .longPress, .cursorDoubleClick:
+            case .press, .setValue, .click, .type, .typeInto, .focus, .confirm, .key, .scrollTo, .scroll,
+                .showMenu, .cursorRightClick, .doubleTap, .longPress, .cursorDoubleClick:
                 throw LoupeError.failed("internal: \(action) should have been handled by dispatch(_:)")
         }
+    }
+
+    /// The verbs built on macOS keyboard focus, and what a page offers instead.
+    private static func keyboardFocusRefusal(_ action: UIAction) -> LoupeError {
+        guard case .typeInto = action else {
+            return .unsupported(
+                "\(action.step) — AXFocused and AXConfirm are macOS accessibility. On a page, press "
+                    + "focuses a field the way a real mousedown does, and key:return sends it Return.")
+        }
+        return .unsupported("typeInto requires native macOS keyboard focus verification")
     }
 
     /// Context menus, double taps and long presses are native gestures; a page

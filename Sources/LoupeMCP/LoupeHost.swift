@@ -99,7 +99,8 @@ extension LoupeHost {
             case .typeInto, .scroll, .click, .cursorRightClick: return pointerArguments(action)
             // No argument of their own: `steps` carries them, and a host too old
             // to parse the step refuses it rather than running something else.
-            case .doubleTap, .longPress, .cursorDoubleClick: return ["steps": .array([.string(action.step)])]
+            case .doubleTap, .longPress, .cursorDoubleClick, .focus, .confirm:
+                return ["steps": .array([.string(action.step)])]
             default: return nil
         }
     }

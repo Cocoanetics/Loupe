@@ -67,6 +67,13 @@ public struct XCUIModule: BuiltinModule {
         fail on the error label instead of burning the timeout.
         """,
         """
+        typeText(_:) on macOS focuses an unfocused field itself, with AXFocused \
+        as Tab would — so its existing text is selected and the typing replaces \
+        it — and presses it only when that does not move focus. Focus is verified \
+        before the first character; a field that will not take it raises, and \
+        nothing is written through AXValue instead.
+        """,
+        """
         rightClick() opens a context menu with AXShowMenu, on macOS only, and \
         raises naming cursorRightClick() — a real, visible secondary click — when \
         the element does not offer it. app.menuItems finds the open menu's items \
