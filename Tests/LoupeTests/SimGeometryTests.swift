@@ -49,7 +49,7 @@ struct SimGeometryTests {
                 UINode(id: "e/1/0", role: "window", rawRole: "alert", children: [
                     UINode(id: "e/1/0/0", role: "button", label: "Notification", frame: frame)
                 ])
-            ])
+            ], nativeIdentity: "snapshot-window")
         ])]
         let action: UIAction
         switch kind {
@@ -64,6 +64,7 @@ struct SimGeometryTests {
         defer { bridge.session.invalidateAndCancel() }
         _ = try await SimDriver().performViaBridge(action, via: bridge)
         #expect(fixture.requestedWindow.value == "window-1")
+        #expect(fixture.requestedSelection.value == "snapshot-window")
         #expect(fixture.geometryReads.value == 2)
         #expect(fixture.actions.value.count == (kind == "scrollTo" ? 0 : 1))
         if kind != "scrollTo" {
@@ -271,6 +272,20 @@ struct SimGeometryTests {
 }
 
 extension SimGeometryTests {
+    @Test func staleDescribeSelectionNeverDeliversInput() async throws {
+        let fixture = GeometryFixture()
+        fixture.rejectSelection.value = true
+        fixture.roots.value = [UINode(id: "e/0", role: "window", rawRole: "window", children: [
+            UINode(id: "button", role: "button", frame: fixture.nodeFrame.value)
+        ], nativeIdentity: "removed-window")]
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        await #expect(throws: LoupeError.self) {
+            _ = try await SimDriver().performViaBridge(.press(node: "button"), via: bridge)
+        }
+        #expect(fixture.actions.value.isEmpty)
+    }
+
     @Test func inputIncludesClosedWindowAndDisplayEdges() async throws {
         let fixture = GeometryFixture()
         let bridge = fixture.bridge()

@@ -17,6 +17,8 @@ final class GeometryFixture: Sendable {
     let expireTokensOnDescribe = Locked(false)
     private let tokenGeneration = Locked(0)
     let geometryReads = Locked(0)
+    let requestedSelection = Locked<String?>(nil)
+    let rejectSelection = Locked(false)
     let requestedWindow = Locked<String?>(nil)
     let requestedBundle = Locked<String?>(nil)
     let actions = Locked<[[String: Any]]>([])
@@ -42,6 +44,9 @@ final class GeometryFixture: Sendable {
 
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
         paths.value += [path]
+        if path == "/geometry", rejectSelection.value, body["windowSelection"] != nil {
+            return (400, try JSONSerialization.data(withJSONObject: ["error": "stale window selection"]))
+        }
         let result: [String: Any]
         let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
         let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
@@ -49,6 +54,7 @@ final class GeometryFixture: Sendable {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
             requestedWindow.value = body["windowID"] as? String
+            requestedSelection.value = body["windowSelection"] as? String
             let selected = requestedWindow.value.flatMap { id in
                 windows(frame.value).first { $0["id"] as? String == id }
             }

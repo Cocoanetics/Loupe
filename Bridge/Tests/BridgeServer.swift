@@ -241,6 +241,23 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     }
 
     @MainActor
+    func testDescribeWindowRemovalWithIndexReassignmentIsRejected() throws {
+        func window(_ label: String) -> [String: Any] {
+            ["id": "e/0", "rawRole": "window", "frame": ["x": 0, "y": 0, "width": 402, "height": 874],
+             "children": [["id": "e/0/0", "rawRole": "button", "label": label]]]
+        }
+        let banner = window("Notification")
+        let fingerprint = try AppSession.signature(banner)
+        XCTAssertNoThrow(try AppSession.validateWindowSnapshot([banner], index: 0, fingerprint: fingerprint))
+        // Removal reassigns the banner's index and path to a full-screen window.
+        XCTAssertThrowsError(try AppSession.validateWindowSnapshot(
+            [window("Home")], index: 0, fingerprint: fingerprint))
+        XCTAssertThrowsError(try AppSession.validateWindowSnapshot([], index: 0, fingerprint: fingerprint))
+        let bound = Tree.bindingWindows(in: banner, identities: ["e/0": "snapshot-token"])
+        XCTAssertEqual(bound["nativeIdentity"] as? String, "snapshot-token")
+    }
+
+    @MainActor
     func testGeometryRejectsStaleSelection() throws {
         let session = AppSession(token: "test")
         _ = session.handle(request("/select", ["bundleID": "com.apple.springboard"]))
@@ -831,7 +848,7 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-containing-window-20261224-1"
+    static let revision = "loupe-snapshot-window-20261224-2"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -848,7 +865,44 @@ private final class AppSession {
 
     private var app: XCUIApplication?
     private var bundleID: String?
-    private var geometryTokens: [String: (signature: String, issued: Date, windowID: String?)] = [:]
+    private var geometryTokens: [String: (signature: String, issued: Date, windowID: String?, selection: String?)] = [:]
+
+    private struct WindowSelection {
+        let bundleID: String?
+        let index: Int
+        let fingerprint: String
+    }
+    private var windowSelections: [String: WindowSelection] = [:]
+
+    private func describe() throws -> [String: Any] {
+        let root = try Tree.node(of: current())
+        windowSelections.removeAll()
+        var identities: [String: String] = [:]
+        for (index, window) in Tree.windows(in: root).enumerated() {
+            let token = UUID().uuidString
+            windowSelections[token] = WindowSelection(
+                bundleID: bundleID, index: index, fingerprint: try Self.signature(window))
+            identities[window["id"] as! String] = token
+        }
+        return Tree.bindingWindows(in: root, identities: identities)
+    }
+
+    static func validateWindowSnapshot(_ windows: [[String: Any]], index: Int, fingerprint: String) throws {
+        guard windows.indices.contains(index), try signature(windows[index]) == fingerprint else {
+            throw BridgeError("stale window selection; describe the element again and retry")
+        }
+    }
+
+    private func validateWindowSelection(_ token: String?, windowID: String?, app: XCUIApplication?,
+                                         bundleID: String?) throws {
+        guard let windowID else { return }
+        guard let token, let selection = windowSelections[token], selection.bundleID == bundleID,
+              windowID == "window-\(selection.index)", let app else {
+            throw BridgeError("missing or stale snapshot-bound window selection; describe again")
+        }
+        try Self.validateWindowSnapshot(Tree.windows(in: Tree.node(of: app)),
+                                        index: selection.index, fingerprint: selection.fingerprint)
+    }
 
     func handle(_ request: Request) -> (status: Int, body: [String: Any]) {
         guard !token.isEmpty, request.header("x-loupe-token") == token else {
@@ -874,11 +928,13 @@ private final class AppSession {
                     let identifier = request.body["bundleID"] == nil ? bundleID : try request.string("bundleID")
                     let target = identifier.map { XCUIApplication(bundleIdentifier: $0) }
                     let windowID = request.body["windowID"] == nil ? nil : try request.string("windowID")
+                    let selection = request.body["windowSelection"] as? String
+                    try validateWindowSelection(selection, windowID: windowID, app: target, bundleID: identifier)
                     var result = geometry(app: target, bundleID: identifier, windowID: windowID)
                     let signature = try Self.signature(result)
                     let token = UUID().uuidString
                     geometryTokens = geometryTokens.filter { Date().timeIntervalSince($0.value.issued) < 10 }
-                    geometryTokens[token] = (signature, Date(), windowID)
+                    geometryTokens[token] = (signature, Date(), windowID, selection)
                     result["signature"] = signature
                     result["token"] = token
                     return (200, result)
@@ -902,7 +958,7 @@ private final class AppSession {
                     XCUIDevice.shared.press(.home)
                     return (200, ["ok": true])
                 case "/describe":
-                    return (200, ["roots": [try Tree.node(of: try current())]])
+                    return (200, ["roots": [try describe()]])
                 case "/act":
                     return (200, try act(request))
                 default:
@@ -1067,6 +1123,7 @@ private final class AppSession {
               Date().timeIntervalSince(issued.issued) < 10 else {
             throw BridgeError("missing or expired screen-point geometry; read fresh geometry and retry")
         }
+        try validateWindowSelection(issued.selection, windowID: issued.windowID, app: app, bundleID: bundleID)
         let live = geometry(app: app, bundleID: bundleID, windowID: issued.windowID)
         guard try Self.signature(live) == issued.signature, app?.state == .runningForeground,
               live["status"] as? String != "invalid-display" else {

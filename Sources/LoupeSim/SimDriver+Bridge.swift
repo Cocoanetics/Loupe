@@ -113,7 +113,8 @@ extension SimDriver {
         switch action {
             case .press(let node):
                 let target = try await locate(node, via: bridge)
-                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID,
+                                                           windowSelection: target.windowSelection)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "tap", extra: ["x": target.point.x, "y": target.point.y])
@@ -121,7 +122,8 @@ extension SimDriver {
 
             case .setValue(let node, let value):
                 let target = try await locate(node, via: bridge)
-                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID,
+                                                           windowSelection: target.windowSelection)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "tapAndType",
@@ -156,7 +158,8 @@ extension SimDriver {
             case .scroll(let dx, let dy, let node):
                 let target: LocatedElement?
                 if let node { target = try await locate(node, via: bridge) } else { target = nil }
-                let geometry = try await inputGeometry(via: bridge, windowID: target?.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target?.windowID,
+                                                           windowSelection: target?.windowSelection)
                 let origin = try target.map {
                     try Self.swipeOrigin(frame: $0.node.frame, safeBounds: safeBounds(geometry))
                 }
@@ -167,7 +170,8 @@ extension SimDriver {
             // protocol bump or a capability of its own.
             case .doubleTap(let node):
                 let target = try await locate(node, via: bridge)
-                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID,
+                                                           windowSelection: target.windowSelection)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "doubleTap", extra: ["x": target.point.x, "y": target.point.y])
@@ -180,7 +184,8 @@ extension SimDriver {
                             + "\(Int(UIAction.maximumLongPressDuration)) seconds, got \(duration)")
                 }
                 let target = try await locate(node, via: bridge)
-                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID,
+                                                           windowSelection: target.windowSelection)
                 try requireVisible(target.point, in: geometry)
                 let message = try await deliver(geometry, via: bridge,
                     kind: "longPress",
@@ -189,7 +194,8 @@ extension SimDriver {
 
             case .scrollTo(let node):
                 let target = try await locate(node, via: bridge)
-                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID)
+                let geometry = try await inputGeometry(via: bridge, windowID: target.windowID,
+                                                           windowSelection: target.windowSelection)
                 // Visibility uses window edges; safe insets apply only to the gesture.
                 let visible = try geometry.requireWindow().visibleBounds!
                 let bounds = CGRect(x: visible.x, y: visible.y, width: visible.width, height: visible.height)
@@ -213,6 +219,7 @@ extension SimDriver {
         let node: UINode
         let point: CGPoint
         let windowID: String?
+        let windowSelection: String?
     }
 
     private func locate(
@@ -230,7 +237,8 @@ extension SimDriver {
         let windows = all.filter { $0.rawRole == "window" }
         let index = windows.firstIndex { $0.subtree(withID: node.id) != nil }
         return LocatedElement(node: node, point: CGPoint(x: frame.centerX, y: frame.centerY),
-                              windowID: index.map { "window-\($0)" })
+                              windowID: index.map { "window-\($0)" },
+                              windowSelection: index.flatMap { windows[$0].nativeIdentity })
     }
 
     /// Same order the other surfaces use: exact id, identifier, label, then a
