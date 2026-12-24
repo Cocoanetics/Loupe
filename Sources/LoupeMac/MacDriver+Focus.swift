@@ -26,7 +26,8 @@ extension MacDriver {
         }
         // Written only when focus is elsewhere. A field that already has it
         // keeps its insertion point; writing again would select its text.
-        if !hasKeyboardFocus(element) {
+        let alreadyFocused = hasKeyboardFocus(element)
+        if !alreadyFocused {
             guard AXAPI.isSettable(element, kAXFocusedAttribute) else {
                 let actions = AXAPI.actions(element)
                 let offered = actions.isEmpty ? "no actions" : actions.joined(separator: ", ")
@@ -52,7 +53,8 @@ extension MacDriver {
         // into a field that already had focus inserts at its caret instead.
         let selected = AXAPI.selectedTextRange(element).map { $0.length > 0 } ?? false
         return ActionResult(
-            message: "focused \(name) with AXFocused; it has keyboard focus"
+            message: (alreadyFocused
+                ? "\(name) already has keyboard focus" : "focused \(name) with AXFocused; it has keyboard focus")
                 + (selected ? ", with its existing text selected, so typing replaces it" : "")
                 + ". Focus commits nothing — type into it, then check what depends on it.",
             payload: id)
