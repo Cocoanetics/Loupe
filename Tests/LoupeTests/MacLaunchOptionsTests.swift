@@ -49,6 +49,73 @@ import Testing
         #expect(result.payload == "\(named)")
     }
 
+    /// On a case-sensitive volume, paths that differ only in case can be
+    /// distinct installations; only the named installation may be reused.
+    @Test func activateRefusesDistinctCaseSensitiveCopy() async throws {
+        let apps = try FakeLaunchServices()
+        let otherCase = try apps.makeDistinctCaseSensitiveCopy(of: apps.debug, relativePath: "debug/Fixture.app")
+        apps.run(otherCase)
+        await expectRefusal(naming: otherCase) {
+            try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
+        }
+        #expect(apps.opened.isEmpty, "a refusal must not touch the other copy or start this one")
+    }
+
+    @Test func activateBringsNamedCaseSensitiveCopyForwardPastOtherCase() async throws {
+        let apps = try FakeLaunchServices()
+        let otherCase = try apps.makeDistinctCaseSensitiveCopy(of: apps.debug, relativePath: "debug/Fixture.app")
+        apps.run(otherCase)
+        let named = apps.run(apps.debug)
+        let result = try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
+        #expect(result.payload == "\(named)")
+        #expect(apps.started.isEmpty)
+    }
+
+    @Test func activateRefusesSubstitutedCaseSensitiveCopy() async throws {
+        let apps = try FakeLaunchServices()
+        let otherCase = try apps.makeDistinctCaseSensitiveCopy(of: apps.debug, relativePath: "debug/Fixture.app")
+        apps.run(otherCase)
+        apps.run(apps.debug)
+        apps.alwaysSubstitutes = true
+        await expectRefusal(naming: otherCase) {
+            try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
+        }
+    }
+
+    @Test func activateFollowsSymlinkPastDistinctCaseSensitiveCopy() async throws {
+        let apps = try FakeLaunchServices()
+        let otherCase = try apps.makeDistinctCaseSensitiveCopy(of: apps.debug, relativePath: "debug/Fixture.app")
+        apps.run(otherCase)
+        let named = apps.run(apps.debug)
+        let link = apps.root.appendingPathComponent("Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: apps.debug)
+        let result = try await apps.driver.activate(link.path, arguments: [], environment: options)
+        #expect(result.payload == "\(named)")
+        #expect(apps.started.isEmpty)
+    }
+
+    /// Real filesystem identity: on a case-insensitive volume, a differently
+    /// cased spelling refers to the same bundle; on a case-sensitive volume,
+    /// a second bundle at that spelling is a distinct installation.
+    @Test func activateRespectsHostVolumeCaseSensitivity() async throws {
+        let apps = try FakeLaunchServices()
+        let otherCase = apps.root.appendingPathComponent("debug/Fixture.app", isDirectory: true)
+        let values = try apps.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+        if values.volumeSupportsCaseSensitiveNames == true {
+            try apps.createBundle(at: otherCase)
+            apps.run(otherCase)
+            await expectRefusal(naming: otherCase) {
+                try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
+            }
+            #expect(apps.opened.isEmpty)
+        } else {
+            let named = apps.run(apps.debug)
+            let result = try await apps.driver.activate(otherCase.path, arguments: [], environment: options)
+            #expect(result.payload == "\(named)")
+            #expect(apps.started.isEmpty)
+        }
+    }
+
     /// A bundle id names whichever copy is running, not the one it resolves to.
     @Test func activateByBundleIDReachesACopyRunningElsewhere() async throws {
         let apps = try FakeLaunchServices()
@@ -119,6 +186,7 @@ import Testing
     let debug: URL
     var alwaysSubstitutes = false
     var quitsBeforeOpening = false
+    var fileIdentity: @MainActor (URL) -> MacDriver.FileIdentity? = { MacDriver.fileIdentity(of: $0) }
     private(set) var opened: [URL] = []
     private(set) var started: [Start] = []
     private var running: [RunningCopy] = []
@@ -129,21 +197,43 @@ import Testing
         release = root.appendingPathComponent("Release/Fixture.app", isDirectory: true)
         debug = root.appendingPathComponent("Debug/Fixture.app", isDirectory: true)
         for app in [release, debug] {
-            let contents = app.appendingPathComponent("Contents", isDirectory: true)
-            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-            let info = ["CFBundleIdentifier": Self.bundleID, "CFBundlePackageType": "APPL"]
-            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-                .write(to: contents.appendingPathComponent("Info.plist"))
+            try createBundle(at: app)
         }
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
+    func createBundle(at app: URL) throws {
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": Self.bundleID, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    /// Simulates a second installation whose path differs from `base` only in
+    /// case, with a distinct filesystem identity so the test does not depend on
+    /// the host volume being case-sensitive.
+    func makeDistinctCaseSensitiveCopy(of base: URL, relativePath: String) throws -> URL {
+        let copy = root.appendingPathComponent(relativePath, isDirectory: true)
+        #expect(copy.path.caseInsensitiveCompare(base.path) == .orderedSame)
+        #expect(copy.path != base.path)
+        let baseID = try #require(MacDriver.fileIdentity(of: base))
+        let distinctID = MacDriver.FileIdentity(device: baseID.device, inode: ~baseID.inode)
+        let copyPath = copy.standardizedFileURL.path
+        let previous = fileIdentity
+        fileIdentity = { url in
+            url.standardizedFileURL.path == copyPath ? distinctID : previous(url)
+        }
+        return copy
+    }
+
     var driver: MacDriver {
         let driver = MacDriver(appLocator: "unrelated")
         driver.launchOperations = MacDriver.LaunchOperations(
             running: { self.running }, locate: { $0 == Self.bundleID ? self.debug : nil },
-            open: { self.open($0, $1) }, windowCount: { _ in 1 })
+            open: { self.open($0, $1) }, windowCount: { _ in 1 },
+            fileIdentity: { self.fileIdentity($0) })
         return driver
     }
 
@@ -157,8 +247,13 @@ import Testing
         opened.append(url)
         if quitsBeforeOpening { running.removeAll() }
         let substitutes = alwaysSubstitutes || configuration.allowsRunningApplicationSubstitution
+        let targetID = fileIdentity(url)
         let path = url.resolvingSymlinksInPath().path
-        if let copy = running.first(where: { substitutes || $0.url.resolvingSymlinksInPath().path == path }) {
+        if let copy = running.first(where: { copy in
+            if substitutes { return true }
+            if let targetID, let copyID = fileIdentity(copy.url) { return copyID == targetID }
+            return copy.url.resolvingSymlinksInPath().path == path
+        }) {
             return copy.processIdentifier
         }
         started.append(Start(

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 import Foundation
 import LoupeCore
 
@@ -63,7 +64,7 @@ extension MacDriver {
         let url = try applicationURL(for: locator)
         let matches = findApplication(matching: locator)
         return try await open(url, arguments: arguments, environment: environment) { copy in
-            matches.contains(copy) || Self.runs(copy, from: url)
+            matches.contains(copy) || runs(copy, from: url)
         }
     }
 
@@ -91,7 +92,7 @@ extension MacDriver {
         let deliversOptions = !arguments.isEmpty || !environment.isEmpty
         let requested = Date()
         if deliversOptions {
-            if reusable.isEmpty, let other = others.first { throw Self.optionsNotDelivered(url, running: other) }
+            if reusable.isEmpty, let other = others.first { throw optionsNotDelivered(url, running: other) }
             // Also for a copy about to be reused, which ignores them: if it quits
             // before it is opened, the process started in its place needs them.
             configuration.arguments = arguments
@@ -115,7 +116,7 @@ extension MacDriver {
             let known = copies.first { $0.processIdentifier == pid }
             if let copy = known ?? NSRunningApplication(processIdentifier: pid), !mayReuse(copy),
                 known != nil || (copy.launchDate ?? requested) < requested.addingTimeInterval(-1) {
-                throw Self.optionsNotDelivered(url, running: copy)
+                throw optionsNotDelivered(url, running: copy)
             }
         }
 
@@ -146,18 +147,28 @@ extension MacDriver {
         return launchOperations.running().filter { application in
             guard !application.isTerminated else { return false }
             if let bundleID, application.bundleIdentifier == bundleID { return true }
-            return Self.runs(application, from: url)
+            return runs(application, from: url)
         }
     }
 
-    /// Compared resolved: a symlinked or differently cased path to the same
-    /// bundle must not read as another copy.
-    private static func runs(_ application: NSRunningApplication, from url: URL) -> Bool {
-        guard let path = application.bundleURL?.resolvingSymlinksInPath().path else { return false }
-        return path.caseInsensitiveCompare(url.resolvingSymlinksInPath().path) == .orderedSame
+    /// Matched by filesystem identity after following symlinks: a symlinked or
+    /// differently cased path to the same bundle reads as the same copy, while
+    /// distinct installations on a case-sensitive volume stay distinct.
+    private func runs(_ application: NSRunningApplication, from url: URL) -> Bool {
+        guard let bundleURL = application.bundleURL, bundleURL.isFileURL, url.isFileURL else {
+            return false
+        }
+        switch (launchOperations.fileIdentity(bundleURL), launchOperations.fileIdentity(url)) {
+            case let (runningID?, targetID?):
+                return runningID == targetID
+            case (nil, nil):
+                return bundleURL.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
+            case (_?, nil), (nil, _?):
+                return false
+        }
     }
 
-    private static func optionsNotDelivered(_ url: URL, running copy: NSRunningApplication) -> LoupeError {
+    private func optionsNotDelivered(_ url: URL, running copy: NSRunningApplication) -> LoupeError {
         var name = url.lastPathComponent
         if !runs(copy, from: url) {
             // Copies share a name, so say which one is in the way.
@@ -261,6 +272,24 @@ extension MacDriver {
 
     // MARK: - What launching asks of macOS
 
+    /// On-disk identity of a bundle after following symlinks.
+    struct FileIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    /// Resolves symlinks via `stat(2)` and returns the target's device and inode.
+    nonisolated static func fileIdentity(of url: URL) -> FileIdentity? {
+        guard url.isFileURL else { return nil }
+        var status = stat()
+        guard url.withUnsafeFileSystemRepresentation({ path in
+            path.map { stat($0, &status) == 0 } ?? false
+        }) else {
+            return nil
+        }
+        return FileIdentity(device: status.st_dev, inode: status.st_ino)
+    }
+
     /// Launch seams: which copy NSWorkspace hands back depends on what else is
     /// running, and a test must not start apps to play that out.
     struct LaunchOperations {
@@ -287,5 +316,7 @@ extension MacDriver {
             }
         }
         var windowCount: @MainActor (pid_t) -> Int = { AXAPI.windows(AXUIElementCreateApplication($0)).count }
+        /// On-disk identity of a bundle after following symlinks.
+        var fileIdentity: @MainActor (URL) -> FileIdentity? = { MacDriver.fileIdentity(of: $0) }
     }
 }
