@@ -24,30 +24,9 @@ extension MacDriver {
         guard AXAPI.bool(element, kAXEnabledAttribute) != false else {
             throw LoupeError.failed("\(name) is disabled, so it cannot take keyboard focus.")
         }
-        // Written only when focus is elsewhere. A field that already has it
-        // keeps its insertion point; writing again would select its text.
-        let alreadyFocused = hasKeyboardFocus(element)
-        if !alreadyFocused {
-            guard AXAPI.isSettable(element, kAXFocusedAttribute) else {
-                let actions = AXAPI.actions(element)
-                let offered = actions.isEmpty ? "no actions" : actions.joined(separator: ", ")
-                throw LoupeError.unsupported(
-                    "\(name) cannot take keyboard focus through accessibility: its AXFocused is not "
-                        + "settable. It offers: \(offered). Focus a parent or child element, or use "
-                        + "cursorClick — a real click, which activates the app and moves the pointer.")
-            }
-            let status = AXAPI.set(element, kAXFocusedAttribute, kCFBooleanTrue)
-            guard status == .success else {
-                throw LoupeError.failed("setting AXFocused on \(name) failed: \(AXAPI.describe(status))")
-            }
-            // Read back: an accepted write that moved nothing is the silent
-            // no-op this driver exists to catch.
-            guard try await focusArrives(on: element) else {
-                throw LoupeError.failed(
-                    "\(name) accepted AXFocused, but keyboard focus did not move to it. Focus a parent "
-                        + "or child element, or press Tab to it from a field that has focus.")
-            }
-        }
+        let alreadyFocused = try await Self.moveFocus(
+            to: name, makeWindowMain: makeFirstResponder, hasFocus: { hasKeyboardFocus(element) },
+            write: { try setFocused(element, named: name) })
         // AppKit selects a field's text when it takes focus, as it does for
         // Tab, so the next keystroke replaces it. Worth saying, since typing
         // into a field that already had focus inserts at its caret instead.
@@ -71,13 +50,53 @@ extension MacDriver {
         return AXAPI.bool(element, kAXFocusedAttribute) == true
     }
 
-    private func focusArrives(on element: AXUIElement) async throws -> Bool {
-        let deadline = Date().addingTimeInterval(Self.focusSettleTimeout)
-        while !hasKeyboardFocus(element) {
-            guard Date() < deadline else { return false }
+    private func setFocused(_ element: AXUIElement, named name: String) throws {
+        guard AXAPI.isSettable(element, kAXFocusedAttribute) else {
+            let actions = AXAPI.actions(element)
+            let offered = actions.isEmpty ? "no actions" : actions.joined(separator: ", ")
+            throw LoupeError.unsupported(
+                "\(name) cannot take keyboard focus through accessibility: its AXFocused is not "
+                    + "settable. It offers: \(offered). Focus a parent or child element, or use "
+                    + "cursorClick — a real click, which activates the app and moves the pointer.")
+        }
+        let status = AXAPI.set(element, kAXFocusedAttribute, kCFBooleanTrue)
+        guard status == .success else {
+            throw LoupeError.failed("setting AXFocused on \(name) failed: \(AXAPI.describe(status))")
+        }
+    }
+
+    /// Bring keyboard focus to a field and wait for it to arrive; returns whether
+    /// it was there already. Apart from the accessibility calls, so tests reach it.
+    ///
+    /// The window comes first, because keys go to whatever the app's main window
+    /// is editing. While another window is main — the one a Settings form was
+    /// opened from — `AXFocused` is accepted on the form's field and changes only
+    /// what the form's own window would edit (measured).
+    static func moveFocus(
+        to name: String, makeWindowMain: () throws -> Void, hasFocus: () -> Bool, write: () throws -> Void
+    ) async throws -> Bool {
+        try makeWindowMain()
+        // Written only when focus is elsewhere. A field that already has it
+        // keeps its insertion point; writing again would select its text.
+        if hasFocus() { return true }
+        try write()
+        // Read back: an accepted write that moved nothing is the silent no-op
+        // this driver exists to catch.
+        let deadline = Date().addingTimeInterval(focusSettleTimeout)
+        while !hasFocus() {
+            guard Date() < deadline else {
+                // A panel does not become main, so the focus stays where it was
+                // (measured). Raising it would move the focus, but reorders the
+                // user's windows: that is the caller's to ask for.
+                throw LoupeError.failed(
+                    "\(name) accepted AXFocused, but keyboard focus did not move to it. If it is in a "
+                        + "panel, another window of the app still has the focus: raise the panel first "
+                        + "(`loupe window raise`, which does not activate the app). Otherwise focus a "
+                        + "parent or child element, or press Tab to it from a field that has focus.")
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
-        return true
+        return false
     }
 
     // MARK: - Confirm
