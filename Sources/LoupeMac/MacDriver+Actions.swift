@@ -17,10 +17,8 @@ extension MacDriver {
                 return try await setValue(node, to: value)
             case .click, .doubleTap, .longPress, .cursorDoubleClick:
                 return try performPointerAction(action)
-            case .type(let text):
-                return try await type(text)
-            case .typeInto(let node, let text, let nativeIdentity):
-                return try await type(text, into: node, nativeIdentity: nativeIdentity)
+            case .type, .typeInto, .focus, .confirm:
+                return try await performTextEntry(action)
             case .key(let combination):
                 return try key(combination)
             case .scrollTo(let needle):

@@ -3,6 +3,23 @@ import Foundation
 import LoupeCore
 
 extension MacDriver {
+    /// Typing, and the field verbs that go with it: giving a field keyboard
+    /// focus, and confirming it.
+    func performTextEntry(_ action: UIAction) async throws -> ActionResult {
+        switch action {
+            case .type(let text):
+                return try await type(text)
+            case .typeInto(let node, let text, let nativeIdentity):
+                return try await type(text, into: node, nativeIdentity: nativeIdentity)
+            case .focus(let node):
+                return try await focus(node)
+            case .confirm(let node):
+                return try await confirm(node)
+            default:
+                throw LoupeError.unsupported("\(action) is not a text-entry action")
+        }
+    }
+
     func type(
         _ text: String, into node: String? = nil, nativeIdentity: String? = nil
     ) async throws -> ActionResult {
