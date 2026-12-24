@@ -242,7 +242,7 @@ instead. `setValue` therefore reports what the field now reads and stops short
 of claiming the app took it.
 
 SwiftUI makes this concrete. A write reaches a field's binding only while that
-field has keyboard focus. Written to any other field, the value shows and the
+field is being edited. Written to any other field, the value shows and the
 model never sees it — not after a later focus, `confirm:` or blur either — so a
 Save button the model enables stays disabled. A `SecureField` cannot be pressed
 into focus at all: it offers no `AXPress`. `focus:<field>` gives it keyboard

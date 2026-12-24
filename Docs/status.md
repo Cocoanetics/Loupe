@@ -80,7 +80,7 @@ the frontmost app checked after every step:
 
 | Action | What the field shows | The binding |
 | --- | --- | --- |
-| `AXValue` write, field has keyboard focus | the value | updated |
+| `AXValue` write, field has focus in its window | the value, or masks | updated |
 | `AXValue` write, field does not | the value, or masks | unchanged — also after a later focus, `AXConfirm` and blur |
 | `AXFocused` set on the field | text selected | — (focus moves, app not activated) |
 | keys posted to the process after that | the typed text | updated; Save enables |
@@ -88,7 +88,7 @@ the frontmost app checked after every step:
 | Tab posted from a field that has focus | — | focus moves to the next field |
 | Tab or Shift-Tab posted with no field focused | — | no field takes focus |
 
-So `setValue` reaches the binding of the field that has focus and no other —
+So `setValue` reaches the binding of the field being edited and no other —
 which fits the login screen above, if its username field had focus. The secure
 field no longer reads back empty as it did there: it shows one mask character
 (U+F79A) per UTF-16 unit, focused or not and committed or not. That character
@@ -100,6 +100,22 @@ secure field for length and claims nothing more. A
 `focus:` and `confirm:` are steps of their own. Typing into a focused secure
 field did not turn on Secure Event Input for the session, so the user's
 keyboard was unaffected.
+
+**Keys go to one window of an app.** The same form, opened while a search field
+in the app's main window had focus:
+
+| The form is in | `AXFocused` on its field alone | What moves the app's focus there |
+| --- | --- | --- |
+| a sheet on that window | focus moves | nothing more is needed |
+| a `Settings` window | accepted, but keys still reach the search field | `AXMain` on the form's window |
+| a panel | accepted, but keys still reach the search field | `AXRaise`; `AXMain` is accepted and moves nothing |
+
+`focus:` therefore sets `AXMain` first, as typing already did. It raises nothing
+by itself, so in a panel it fails and names `loupe window raise`, which does not
+activate the app. The field a `Settings` window would edit reports `AXFocused` as
+false while the other window is main, yet an `AXValue` write to it reaches the
+binding — which is why `setValue` states the rule, and not what became of the
+write.
 
 **Logged into and navigated a real SwiftUI app.** Signed into a real SwiftUI Mac app with
 its documented dev credentials and walked all 14 sidebar sections, each verified

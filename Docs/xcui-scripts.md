@@ -155,7 +155,7 @@ Five things XCUI does not have, each earning its place:
   surveyed test suite hand-rolls this around `RunLoop.current.run(until:)`.
 - **`setText(_:)`** — assign a value rather than select-all-then-type. Faster
   through accessibility, but it sets what the field shows: SwiftUI keeps the
-  write out of its model unless the field has keyboard focus, so use
+  write out of its model unless the field is being edited, so use
   `typeText(_:)` there. A secure field shows only mask characters, so a write to
   one can be checked for length and nothing more.
 - **`scrollToVisible()`** (also spelled `reveal()`) — ask the app to reveal the
@@ -221,12 +221,14 @@ mean a fresh page load, throwing away the state the script just navigated to.
   with the app in the background and is the only way into a field without
   `AXPress`, such as a SwiftUI `SecureField`. Taking focus selects the field's
   text, as Tab does, so the typing replaces it; a field that already had focus
-  keeps its caret. Only an element whose `AXFocused` cannot be set is pressed
-  instead. Focus is verified before the first character, and a field that will
-  not take it raises — nothing is written through `AXValue` in its place, since
-  SwiftUI keeps such a write to an unfocused field out of its model. Assert on
-  what the model drives (`XCTAssertTrue(app.buttons["Save"].isEnabled)`), not on
-  the field's value.
+  keeps its caret. An element that does not take focus this way is pressed
+  instead. The field's window becomes the app's main one, which is where keys
+  go; a panel does not, so raise it first (`loupe window raise`). Focus is
+  verified before the first character, and a field that will not take it raises
+  — nothing is written through `AXValue` in its place, since SwiftUI keeps such
+  a write to an unfocused field out of its model. Assert on what the model
+  drives (`XCTAssertTrue(app.buttons["Save"].isEnabled)`), not on the field's
+  value.
 - `rightClick()` opens the context menu with `AXShowMenu`, so the pointer never
   moves, and only on macOS. An element that does not offer `AXShowMenu` raises
   an error naming `cursorRightClick()`, a Loupe addition that makes a real

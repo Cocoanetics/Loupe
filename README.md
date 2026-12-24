@@ -472,10 +472,10 @@ acting on a disabled control is a no-op that reports success.
 `setValue` writes straight to an element's accessibility value: atomic, full
 Unicode, no keystrokes. Whether the app *takes* the value is a separate
 question. Measured on a background SwiftUI form (macOS 27.2), a write reaches a
-field's `@State` binding only while that field has keyboard focus. Written to
-any other field, the value shows and the model never sees it, not after a later
-focus, `confirm:` or blur either: the form's validation does not re-run and the
-buttons it enables stay disabled.
+field's `@State` binding only while that field is being edited: it has focus in
+its window. Written to any other field, the value shows and the model never sees
+it, not after a later focus, `confirm:` or blur either: the form's validation
+does not re-run and the buttons it enables stay disabled.
 
 **Secure text fields** add a second problem: macOS never reads their text back,
 only mask characters, and those appear whether or not the model took the value.
@@ -491,8 +491,11 @@ Type into those instead — real key events go through the normal input path. A
 SwiftUI `SecureField` advertises `AXShowMenu` and `AXConfirm` but no `AXPress`,
 so it cannot be pressed into focus. `focus:` gives an element keyboard focus by
 setting `AXFocused`, the attribute Tab and VoiceOver move: the app stays in the
-background, the pointer stays put, and the keys typed next reach the binding.
-`confirm:` is `AXConfirm`, the field's Return, which runs its `onSubmit`:
+background, the pointer stays put, and the keys typed next reach the binding. It
+makes the element's window the app's main one first, because that is the window
+keys go to. A panel does not become main, so raise it before focusing a field in
+it: `loupe window raise` does not activate the app either. `confirm:` is
+`AXConfirm`, the field's Return, which runs its `onSubmit`:
 
 ```bash
 loupe act mac:MyApp --step 'focus:login.username' --step 'type:demo' \
