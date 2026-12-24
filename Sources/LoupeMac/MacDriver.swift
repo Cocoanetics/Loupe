@@ -46,6 +46,7 @@ public final class MacDriver: AppLaunchingDriver {
 
     var runningApplication: NSRunningApplication?
     var applicationElement: AXUIElement?
+    var launchOperations = LaunchOperations()
 
     /// Whether the Chromium wake-up has already been tried for this driver, so a
     /// genuinely empty window costs the extra wait only once.

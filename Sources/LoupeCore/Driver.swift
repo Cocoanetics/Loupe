@@ -39,7 +39,8 @@ public protocol AppLaunchingDriver: UIDriver {
 
     /// Bring `app` forward without restarting a running copy — XCUI's
     /// `activate()`. Only when it is not running is it started, with
-    /// `arguments` and `environment`.
+    /// `arguments` and `environment`. Throw when neither is possible: bringing
+    /// forward a copy other than the one `app` names does not count.
     func activate(_ app: String, arguments: [String], environment: [String: String]) async throws
         -> ActionResult
 }
