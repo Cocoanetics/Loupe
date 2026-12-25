@@ -17,9 +17,10 @@ final class GeometryFixture: Sendable {
     let expireTokensOnDescribe = Locked(false)
     private let tokenGeneration = Locked(0)
     let geometryReads = Locked(0)
-    let requestedSelection = Locked<String?>(nil)
-    let rejectSelection = Locked(false)
-    let requestedWindow = Locked<String?>(nil)
+    /// The elements that geometry was asked for, and the window the runner finds them in.
+    let requestedElements = Locked<[[String: Any]]>([])
+    let elementWindow = Locked("window-0")
+    let elementIsStale = Locked(false)
     let requestedBundle = Locked<String?>(nil)
     let actions = Locked<[[String: Any]]>([])
     let paths = Locked<[String]>([])
@@ -44,30 +45,26 @@ final class GeometryFixture: Sendable {
 
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
         paths.value += [path]
-        if path == "/geometry", rejectSelection.value, body["windowSelection"] != nil {
-            return (400, try JSONSerialization.data(withJSONObject: ["error": "stale window selection"]))
-        }
         let result: [String: Any]
         let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
         let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
         if path == "/geometry" {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
-            requestedWindow.value = body["windowID"] as? String
-            requestedSelection.value = body["windowSelection"] as? String
-            let selected = requestedWindow.value.flatMap { id in
-                windows(frame.value).first { $0["id"] as? String == id }
+            let element = body["element"] as? [String: Any]
+            if let element { requestedElements.value += [element] }
+            if element != nil, elementIsStale.value {
+                return (400, try JSONSerialization.data(withJSONObject: ["error": "stale element"]))
             }
-            let explicit = selected != nil
             let ready = ["ready", "unverified", "zero-window", "keyboard"].contains(status.value)
-            let selectedID = selectionID(ready: ready)
+                || (element != nil && status.value == "ambiguous")
             let windowFrame = status.value == "zero-window" ? Frame(x: 420, y: 80, width: 0, height: 0) : frame.value
             result = [
                 "bundleID": "fixture.app", "appState": status.value == "background" ? 2 : 4,
                 "interfaceOrientation": "unknown", "deviceOrientation": "portrait",
-                "status": explicit || ready ? "ready" : status.value,
+                "status": ready ? "ready" : status.value,
                 "windows": windows(windowFrame),
-                "selectedWindowID": selectedID,
+                "selectedWindowID": ready ? (element == nil ? "window-0" : elementWindow.value) : NSNull(),
                 "displayFrame": Self.raw(Frame(x: 0, y: 0, width: 1024, height: 1366)),
                 "capturePixels": Self.raw(Frame(x: 0, y: 0, width: 1024 * scale.value, height: 1366 * scale.value)),
                 "backingScale": scale.value,
@@ -92,11 +89,6 @@ final class GeometryFixture: Sendable {
         }
         return (path == "/act" && (rejectDelivery.value || staleToken) ? 400 : 200,
                 try JSONSerialization.data(withJSONObject: result))
-    }
-
-    private func selectionID(ready: Bool) -> Any {
-        if let requested = requestedWindow.value { return requested }
-        return ready ? "window-0" : NSNull()
     }
 
     private func windows(_ frame: Frame) -> [[String: Any]] {

@@ -37,19 +37,19 @@ struct SimGeometryTests {
         }
     }
 
+    /// Several windows of different sizes leave the window open. An element settles it, and
+    /// the runner has to be able to find it again.
     @Test(arguments: ["press", "setValue", "doubleTap", "longPress", "scroll", "scrollTo"])
-    func elementAncestrySelectsWindowAmongOverlays(_ kind: String) async throws {
+    func elementActionsUseTheWindowOfTheirElement(_ kind: String) async throws {
         let fixture = GeometryFixture()
         fixture.status.value = "ambiguous"
-        let frame = Frame(x: 100, y: 300, width: 40, height: 40)
+        fixture.elementWindow.value = "window-1"
         fixture.roots.value = [UINode(id: "e", role: "application", children: [
-            UINode(id: "e/0", role: "window", rawRole: "window", children: []),
+            UINode(id: "e/0", role: "window", rawRole: "window"),
             UINode(id: "e/1", role: "window", rawRole: "window", children: [
-                // Alerts normalize to windows too, but are not app.windows entries.
-                UINode(id: "e/1/0", role: "window", rawRole: "alert", children: [
-                    UINode(id: "e/1/0/0", role: "button", label: "Notification", frame: frame)
-                ])
-            ], nativeIdentity: "snapshot-window")
+                UINode(id: "e/1/0", role: "button", rawRole: "button", label: "Notification",
+                       identifier: "banner", frame: Frame(x: 100, y: 300, width: 40, height: 40))
+            ])
         ])]
         let action: UIAction
         switch kind {
@@ -63,9 +63,16 @@ struct SimGeometryTests {
         let bridge = fixture.bridge()
         defer { bridge.session.invalidateAndCancel() }
         _ = try await SimDriver().performViaBridge(action, via: bridge)
-        #expect(fixture.requestedWindow.value == "window-1")
-        #expect(fixture.requestedSelection.value == "snapshot-window")
         #expect(fixture.geometryReads.value == 2)
+        #expect(fixture.requestedElements.value.count == 2)
+        for element in fixture.requestedElements.value {
+            #expect(element["id"] as? String == "e/1/0")
+            #expect(element["rawRole"] as? String == "button")
+            #expect(element["identifier"] as? String == "banner")
+            #expect(element["label"] as? String == "Notification")
+            #expect(element["x"] as? Double == 120)
+            #expect(element["y"] as? Double == 320)
+        }
         #expect(fixture.actions.value.count == (kind == "scrollTo" ? 0 : 1))
         if kind != "scrollTo" {
             #expect(fixture.actions.value.last?["geometryToken"] as? String == "fresh-token")
@@ -272,18 +279,21 @@ struct SimGeometryTests {
 }
 
 extension SimGeometryTests {
-    @Test func staleDescribeSelectionNeverDeliversInput() async throws {
+    @Test func staleElementNeverGetsInput() async throws {
         let fixture = GeometryFixture()
-        fixture.rejectSelection.value = true
-        fixture.roots.value = [UINode(id: "e/0", role: "window", rawRole: "window", children: [
-            UINode(id: "button", role: "button", frame: fixture.nodeFrame.value)
-        ], nativeIdentity: "removed-window")]
+        fixture.elementIsStale.value = true
         let bridge = fixture.bridge()
         defer { bridge.session.invalidateAndCancel() }
-        await #expect(throws: LoupeError.self) {
-            _ = try await SimDriver().performViaBridge(.press(node: "button"), via: bridge)
+        let error = await #expect(throws: LoupeError.self) {
+            _ = try await SimDriver().performViaBridge(.press(node: "control"), via: bridge)
         }
+        #expect(error?.errorDescription?.contains("stale element") == true)
         #expect(fixture.actions.value.isEmpty)
+        // Input by coordinate is not about an element.
+        _ = try await SimDriver().performViaBridge(
+            .click(x: 200, y: 300, space: .windowPoints, viaCursor: false), via: bridge)
+        #expect(fixture.requestedElements.value.count == 1)
+        #expect(fixture.actions.value.count == 1)
     }
 
     @Test func inputIncludesClosedWindowAndDisplayEdges() async throws {

@@ -67,12 +67,12 @@ extension SimDriver {
         try await bridge().geometry(bundleID: bundleID)
     }
 
-    func inputGeometry(
-        via bridge: Bridge, windowID: String? = nil, windowSelection: String? = nil
-    ) async throws -> SimulatorGeometry {
-        let first = try await bridge.geometry(windowID: windowID, windowSelection: windowSelection)
+    /// With an element, the window is the one that holds it, and the runner refuses input once
+    /// the element has moved or gone.
+    func inputGeometry(via bridge: Bridge, element: UINode? = nil) async throws -> SimulatorGeometry {
+        let first = try await bridge.geometry(element: element)
         try await Task.sleep(for: .milliseconds(100))
-        let latest = try await bridge.geometry(windowID: windowID, windowSelection: windowSelection)
+        let latest = try await bridge.geometry(element: element)
         guard first.signature == latest.signature else {
             throw LoupeError.failed("simulator geometry is transitioning; retry after the window settles")
         }
@@ -94,14 +94,26 @@ extension Frame {
 }
 
 extension Bridge {
-    func geometry(
-        bundleID: String? = nil, windowID: String? = nil, windowSelection: String? = nil
-    ) async throws -> SimulatorGeometry {
-        var body = bundleID.map { ["bundleID": $0] } ?? [:]
-        body["windowID"] = windowID
-        body["windowSelection"] = windowSelection
+    func geometry(bundleID: String? = nil, element: UINode? = nil) async throws -> SimulatorGeometry {
+        var body: [String: Any] = [:]
+        if let bundleID { body["bundleID"] = bundleID }
+        if let element { body["element"] = Self.reference(to: element) }
         let reply = try await send("/geometry", body: body)
         return try JSONDecoder().decode(
             SimulatorGeometry.self, from: JSONSerialization.data(withJSONObject: reply))
+    }
+
+    /// What the runner needs to find a described element again: its place in the tree, its
+    /// type and name, and the point its touch goes to.
+    private static func reference(to element: UINode) -> [String: Any] {
+        var reference: [String: Any] = ["id": element.id]
+        if let type = element.rawRole { reference["rawRole"] = type }
+        if let identifier = element.identifier { reference["identifier"] = identifier }
+        if let label = element.label { reference["label"] = label }
+        if let frame = element.frame {
+            reference["x"] = frame.centerX
+            reference["y"] = frame.centerY
+        }
+        return reference
     }
 }
