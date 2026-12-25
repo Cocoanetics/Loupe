@@ -180,7 +180,8 @@ public struct Bridge: Sendable {
             enabled: raw["enabled"] as? Bool ?? true,
             focused: raw["focused"] as? Bool ?? false,
             actions: raw["actions"] as? [String] ?? [],
-            children: (raw["children"] as? [[String: Any]] ?? []).compactMap(node(from:)))
+            children: (raw["children"] as? [[String: Any]] ?? []).compactMap(node(from:)),
+            nativeIdentity: raw["nativeIdentity"] as? String)
     }
 
     /// XCUI's element-type case names, indexed by `XCUIElement.ElementType.rawValue`.
