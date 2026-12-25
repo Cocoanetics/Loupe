@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import LoupeKit
 
 extension ElementBox {
@@ -181,8 +181,11 @@ extension AppBox {
 
     /// What `launch()` should actually start: the explicit bundle id when there
     /// is one, otherwise the target's own locator (which on `mac:` *is* the app).
+    ///
+    /// A path or process id goes first: other copies can share the bundle id, and
+    /// `terminate()` would quit whichever of them it finds first.
     var launchIdentifier: String? {
-        if let bundleID { return bundleID }
+        if let bundleID, !target.namesOneCopy { return bundleID }
         return target.surface == .sim ? nil : target.locator
     }
 
@@ -298,7 +301,9 @@ extension AppBox {
     /// described, and reporting that as `notRunning` would be a lie the script
     /// then acts on. The process table is the authority on whether it is
     /// running; the window list only decides foreground from background.
-    func state() async throws -> String {
+    func state(
+        among running: [NSRunningApplication] = NSWorkspace.shared.runningApplications
+    ) async throws -> String {
         guard target.surface == .mac else {
             // A page or a session is reachable exactly when its driver is.
             let reachable = (try? await driver().describe(DescribeOptions(maxDepth: 1))) != nil
@@ -306,13 +311,7 @@ extension AppBox {
         }
         // The system's own Accessibility timeout, not the listing's short one: an
         // app busy right after launch must not read as one with no windows.
-        let inventory = try await Inventory.collect(simulators: false, accessibilityTimeout: 0)
-        let locator = target.locator
-        guard
-            let app = inventory.apps.first(where: {
-                $0.bundleID?.caseInsensitiveCompare(locator) == .orderedSame
-                    || $0.name.caseInsensitiveCompare(locator) == .orderedSame
-            })
+        guard let app = Inventory.app(for: target, among: running, accessibilityTimeout: 0)
         else { return "notRunning" }
         // Windows still unknown: whether it is the active app is the next best answer.
         if app.windowsError != nil { return app.active ? "runningForeground" : "runningBackground" }
