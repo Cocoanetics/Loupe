@@ -152,7 +152,7 @@ public actor LoupeHostClient {
 
     private func ensureConnected() async throws {
         guard !connected else { return }
-        try await proxy.connect(clientName: "loupe", clientVersion: "0.1.0")
+        try await proxy.connect(clientName: "loupe", clientVersion: LoupeVersion.current)
         connected = true
     }
 
@@ -233,7 +233,7 @@ public final class LoupeRelayServer: MCPServer, Sendable {
                     result: [
                         "protocolVersion": .string(asked ?? "2025-06-18"),
                         "capabilities": ["tools": [:]],
-                        "serverInfo": ["name": "loupe", "version": "0.1.0"]
+                        "serverInfo": ["name": "loupe", "version": .string(LoupeVersion.current)]
                     ])
             case "ping":
                 return .response(id: request.id, result: [:])

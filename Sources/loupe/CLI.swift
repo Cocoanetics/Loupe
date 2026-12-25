@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import LoupeKit
+import LoupeMCP
 
 @main
 struct LoupeCommand: AsyncParsableCommand {
@@ -47,6 +48,7 @@ struct LoupeCommand: AsyncParsableCommand {
             `after` prints the path to a side-by-side proof image with changed
             regions boxed, ready to attach to an issue or MR.
             """,
+        version: LoupeVersion.current,
         subcommands: [
             Capture.self, Record.self, Convert.self, Describe.self,
             PressCommand.self, SetCommand.self, TypeCommand.self, KeyCommand.self,
