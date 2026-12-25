@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import LoupeCore
@@ -64,7 +65,18 @@ public enum LiveSession {
     /// `file----tmp-lp-login-html`, so each surface contributes the part a person
     /// would actually use to identify it — a host or file name for the web, the
     /// app or device name elsewhere.
+    ///
+    /// A Mac app given by path contributes its name and the folder it is in, as
+    /// in `myapp-debug-1f3a9c2e`. The builds of two checkouts can agree on both,
+    /// so a digest of the whole path tells them apart.
     public static func suggestedName(for target: Target) -> String {
+        if let bundle = target.bundleURL {
+            let app = bundle.deletingPathExtension().lastPathComponent
+            let folder = bundle.deletingLastPathComponent().lastPathComponent
+            let digest = SHA256.hash(data: Data(bundle.path.utf8)).prefix(4)
+                .map { String(format: "%02x", $0) }.joined()
+            return slug("\(app)-\(folder)", limit: 31) + "-" + digest
+        }
         let raw: String
         switch target.surface {
             case .web:
@@ -73,11 +85,15 @@ public enum LiveSession {
             case .mac, .sim, .live:
                 raw = target.locator
         }
+        return slug(raw, limit: 40)
+    }
+
+    private static func slug(_ raw: String, limit: Int) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let cleaned = String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
         let collapsed = cleaned.split(separator: "-", omittingEmptySubsequences: true)
             .joined(separator: "-")
-        return collapsed.isEmpty ? "session" : String(collapsed.prefix(40)).lowercased()
+        return collapsed.isEmpty ? "session" : String(collapsed.prefix(limit)).lowercased()
     }
 
     /// What a target really is: `@name` resolved to the target its session was

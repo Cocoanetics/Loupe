@@ -371,6 +371,19 @@ struct SessionNamingTests {
         #expect(LiveSession.suggestedName(for: try Target.parse("sim:iPhone 17 Pro")) == "iphone-17-pro")
     }
 
+    @Test("copies of one app at different paths get names of their own")
+    func pathNames() throws {
+        func name(_ path: String) throws -> String { LiveSession.suggestedName(for: try Target.parse("mac:" + path)) }
+        let products = "/Users/me/Library/Developer/Xcode/DerivedData/MyApp-ehkjpxqwertyuiopasdfghjklzxc/Build/Products"
+        // Spelled out, because the same target has to give the same name in every run.
+        #expect(try name(products + "/Debug/MyApp.app") == "myapp-debug-03fe8557")
+        #expect(try name(products + "/Release/MyApp.app").hasPrefix("myapp-release-"))
+        #expect(try name("/other-checkout/Debug/MyApp.app") != name(products + "/Debug/MyApp.app"))
+        let long = String(repeating: "Long", count: 20)
+        #expect(try name("/A/Debug/\(long).app") != name("/B/Debug/\(long).app"))
+        #expect(try name("/A/Debug/\(long).app").count == 40)
+    }
+
     @Test("a target with nothing usable still yields a name")
     func fallback() throws {
         #expect(!LiveSession.suggestedName(for: try Target.parse("mac:---")).isEmpty)
