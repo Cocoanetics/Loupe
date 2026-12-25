@@ -39,7 +39,8 @@ import LoupeCore
 /// module-internal rather than private.
 @MainActor
 public final class MacDriver: AppLaunchingDriver {
-    /// App name ("Safari"), bundle id ("com.apple.Safari") or "pid:1234".
+    /// App name ("Safari"), bundle id ("com.apple.Safari"), path to one copy
+    /// ("~/Build/Debug/MyApp.app") or "pid:1234".
     nonisolated public let appLocator: String
     /// Index into the app's `AXWindows`, nil meaning its frontmost window.
     nonisolated public let windowIndex: Int?

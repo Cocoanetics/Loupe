@@ -1,4 +1,5 @@
 import Foundation
+import LoupeKit
 
 /// What a host knows about one tool call that the call's own arguments do not say.
 ///
@@ -10,7 +11,8 @@ import Foundation
 /// extra to wire for that.
 public struct LoupeCallContext: Sendable {
 
-    /// Base for relative paths a call names, such as `loupe_script`'s `path`.
+    /// Base for relative paths a call names, such as `loupe_script`'s `path` or
+    /// the app of a `mac:` target.
     public var workingDirectory: URL?
 
     /// Where artifacts the caller did not place go, such as a script's screenshots.
@@ -26,7 +28,9 @@ public struct LoupeCallContext: Sendable {
 
     /// Run `body` with this context in effect for every tool call inside it.
     public func perform<T: Sendable>(_ body: @Sendable () async throws -> T) async rethrows -> T {
-        try await Self.$current.withValue(self) { try await body() }
+        try await Self.$current.withValue(self) {
+            try await Target.$workingDirectory.withValue(workingDirectory) { try await body() }
+        }
     }
 
     /// A path from a call, made absolute against the working directory when it has

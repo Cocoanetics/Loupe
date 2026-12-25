@@ -13,6 +13,7 @@ struct LoupeCommand: AsyncParsableCommand {
               https://example.com        a page in an offscreen web view
               web:https://example.com    the same, spelled explicitly
               mac:Safari                 an app's frontmost window (name, bundle id, or pid:N)
+              mac:~/Debug/MyApp.app      the copy of an app running from that path, no other
               mac:Safari#2               that app's window at index 2
               sim:booted                 the booted simulator
               sim:iPhone 17 Pro          a simulator by name or udid
@@ -282,7 +283,7 @@ struct ActionFlags: ParsableArguments {
         // before setting would submit an empty form — which is exactly the bug this
         // ordering was written to prevent.
         var out: [UIAction] = []
-        out += launch.map { .launch($0) }
+        out += launch.map { .launch(Target.absoluteLocator($0)) }
         out += try open.map { UIAction.navigate(try EnvironmentInterpolation.expand($0)) }
         out += try set.compactMap { pair -> UIAction? in
             guard let equals = pair.firstIndex(of: "=") else { return nil }

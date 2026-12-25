@@ -10,6 +10,30 @@ import Testing
 @Suite @MainActor struct MacLaunchOptionsTests {
     private let options = ["FIXTURE_BACKEND": "local"]
 
+    /// Describe, press, capture and terminate all find their app this way.
+    @Test func aPathFindsOnlyTheCopyAtThatPath() throws {
+        let apps = try FakeLaunchServices()
+        let link = apps.root.appendingPathComponent("Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: apps.debug)
+        apps.run(apps.release)
+        for path in [apps.debug.path, link.path] {
+            #expect(apps.driver.findApplication(matching: path).isEmpty, "only the release copy runs")
+        }
+        let named = apps.run(apps.debug)
+        for path in [apps.debug.path, link.path] {
+            #expect(apps.driver.findApplication(matching: path).map(\.processIdentifier) == [named])
+        }
+    }
+
+    /// `com.example.app` ends like a path to a bundle, but is a bundle id.
+    @Test func aBundleIDEndingInAppIsNotAPath() async throws {
+        let apps = try FakeLaunchServices(bundleID: "com.example.app")
+        let running = apps.run(apps.release)
+        #expect(apps.driver.findApplication(matching: apps.bundleID).map(\.processIdentifier) == [running])
+        let result = try await apps.driver.launch(apps.bundleID)
+        #expect(result.payload == "\(running)")
+    }
+
     @Test func activateRefusesWhenOnlyAnotherCopyRuns() async throws {
         let apps = try FakeLaunchServices()
         apps.run(apps.release)
@@ -121,7 +145,7 @@ import Testing
         let apps = try FakeLaunchServices()
         let running = apps.run(apps.release)
         let result = try await apps.driver.activate(
-            FakeLaunchServices.bundleID, arguments: [], environment: options)
+            apps.bundleID, arguments: [], environment: options)
         #expect(apps.opened == [apps.debug])
         #expect(result.payload == "\(running)")
         #expect(apps.started.isEmpty)
@@ -147,6 +171,50 @@ import Testing
         #expect(apps.opened.isEmpty)
     }
 
+    /// Without options there is nothing for a running copy to miss.
+    @Test func launchWithoutOptionsBringsTheNamedCopyForwardPastAnother() async throws {
+        let apps = try FakeLaunchServices()
+        apps.run(apps.release)
+        let named = apps.run(apps.debug)
+        let result = try await start("launch", apps)
+        #expect(result.payload == "\(named)")
+        #expect(apps.started.isEmpty)
+    }
+
+    @Test(arguments: ["launch", "activate"])
+    func withoutOptionsAnotherCopyHandedBackIsAFailure(_ verb: String) async throws {
+        let apps = try FakeLaunchServices()
+        apps.run(apps.release)
+        apps.run(apps.debug)
+        apps.alwaysSubstitutes = true
+        do {
+            let result = try await start(verb, apps)
+            Issue.record("expected a failure, got '\(result.message)'")
+        } catch LoupeError.failed(let message) {
+            #expect(message.contains("\(apps.debug.path) is running"))
+            #expect(message.contains("another copy of Fixture.app (\(apps.release.path))"))
+            #expect(!message.contains("launchEnvironment"), "no options were set")
+        }
+    }
+
+    /// Undecided in #90, so this only records what happens until then.
+    @Test(arguments: ["launch", "activate"])
+    func withoutOptionsOnlyAnotherCopyRunningStillSucceeds(_ verb: String) async throws {
+        let apps = try FakeLaunchServices()
+        let other = apps.run(apps.release)
+        let result = try await start(verb, apps)
+        #expect(result.payload == "\(other)")
+        #expect(apps.started.isEmpty)
+    }
+
+    /// Starts the debug copy by path, with no options to deliver.
+    private func start(_ verb: String, _ apps: FakeLaunchServices) async throws -> ActionResult {
+        guard verb == "launch" else {
+            return try await apps.driver.activate(apps.debug.path, arguments: [], environment: [:])
+        }
+        return try await apps.driver.launch(apps.debug.path)
+    }
+
     /// Expects the `unsupported` error, naming the path of `other` when it is a
     /// different copy that is in the way.
     private func expectRefusal(
@@ -164,121 +232,4 @@ import Testing
             Issue.record("expected an unsupported error, got \(error)", sourceLocation: sourceLocation)
         }
     }
-}
-
-/// Two copies of one app on disk, and LaunchServices as it answered for such a
-/// pair on macOS 27.2: it hands back a running copy rather than start another,
-/// the one that started first whichever path it is given — or, without
-/// substitution, only the copy at that path.
-@MainActor private final class FakeLaunchServices {
-    struct Start: Equatable {
-        let url: URL
-        let arguments: [String]
-        let environment: [String: String]
-    }
-
-    nonisolated static let bundleID = "com.example.Fixture"
-
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("loupe-launch-\(UUID().uuidString)", isDirectory: true)
-    let release: URL
-    /// Also what the bundle id resolves to.
-    let debug: URL
-    var alwaysSubstitutes = false
-    var quitsBeforeOpening = false
-    var fileIdentity: @MainActor (URL) -> MacDriver.FileIdentity? = { MacDriver.fileIdentity(of: $0) }
-    private(set) var opened: [URL] = []
-    private(set) var started: [Start] = []
-    private var running: [RunningCopy] = []
-    /// Above the highest pid macOS assigns, so never a real process.
-    private var nextPID: pid_t = 1_000_000
-
-    init() throws {
-        release = root.appendingPathComponent("Release/Fixture.app", isDirectory: true)
-        debug = root.appendingPathComponent("Debug/Fixture.app", isDirectory: true)
-        for app in [release, debug] {
-            try createBundle(at: app)
-        }
-    }
-
-    deinit { try? FileManager.default.removeItem(at: root) }
-
-    func createBundle(at app: URL) throws {
-        let contents = app.appendingPathComponent("Contents", isDirectory: true)
-        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        let info = ["CFBundleIdentifier": Self.bundleID, "CFBundlePackageType": "APPL"]
-        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-            .write(to: contents.appendingPathComponent("Info.plist"))
-    }
-
-    /// Simulates a second installation whose path differs from `base` only in
-    /// case, with a distinct filesystem identity so the test does not depend on
-    /// the host volume being case-sensitive.
-    func makeDistinctCaseSensitiveCopy(of base: URL, relativePath: String) throws -> URL {
-        let copy = root.appendingPathComponent(relativePath, isDirectory: true)
-        #expect(copy.path.caseInsensitiveCompare(base.path) == .orderedSame)
-        #expect(copy.path != base.path)
-        let baseID = try #require(MacDriver.fileIdentity(of: base))
-        let distinctID = MacDriver.FileIdentity(device: baseID.device, inode: ~baseID.inode)
-        let copyPath = copy.standardizedFileURL.path
-        let previous = fileIdentity
-        fileIdentity = { url in
-            url.standardizedFileURL.path == copyPath ? distinctID : previous(url)
-        }
-        return copy
-    }
-
-    var driver: MacDriver {
-        let driver = MacDriver(appLocator: "unrelated")
-        driver.launchOperations = MacDriver.LaunchOperations(
-            running: { self.running }, locate: { $0 == Self.bundleID ? self.debug : nil },
-            open: { self.open($0, $1) }, windowCount: { _ in 1 },
-            fileIdentity: { self.fileIdentity($0) })
-        return driver
-    }
-
-    @discardableResult func run(_ app: URL) -> pid_t {
-        nextPID += 1
-        running.append(RunningCopy(pid: nextPID, url: app))
-        return nextPID
-    }
-
-    private func open(_ url: URL, _ configuration: NSWorkspace.OpenConfiguration) -> pid_t {
-        opened.append(url)
-        if quitsBeforeOpening { running.removeAll() }
-        let substitutes = alwaysSubstitutes || configuration.allowsRunningApplicationSubstitution
-        let targetID = fileIdentity(url)
-        let path = url.resolvingSymlinksInPath().path
-        if let copy = running.first(where: { copy in
-            if substitutes { return true }
-            if let targetID, let copyID = fileIdentity(copy.url) { return copyID == targetID }
-            return copy.url.resolvingSymlinksInPath().path == path
-        }) {
-            return copy.processIdentifier
-        }
-        started.append(Start(
-            url: url, arguments: configuration.arguments, environment: configuration.environment))
-        return run(url)
-    }
-}
-
-/// A process as `NSWorkspace.runningApplications` would list it.
-private final class RunningCopy: NSRunningApplication, @unchecked Sendable {
-    let url: URL
-    private let pid: pid_t
-
-    init(pid: pid_t, url: URL) {
-        self.pid = pid
-        self.url = url
-        super.init()
-    }
-
-    override var processIdentifier: pid_t { pid }
-    override var bundleIdentifier: String? { FakeLaunchServices.bundleID }
-    override var bundleURL: URL? { url }
-    override var localizedName: String? { "Fixture" }
-    override var isTerminated: Bool { false }
-    override var activationPolicy: NSApplication.ActivationPolicy { .regular }
-    override var hash: Int { Int(pid) }
-    override func isEqual(_ object: Any?) -> Bool { (object as? RunningCopy)?.pid == pid }
 }

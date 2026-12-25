@@ -82,6 +82,8 @@ struct LoupeToolsTests {
         await LoupeCallContext(workingDirectory: base, evidenceDirectory: evidence).perform {
             #expect(LoupeCallContext.resolve("flows/a.swift").path == "/tmp/run-1/flows/a.swift")
             #expect(LoupeCallContext.resolve("/abs/b.swift").path == "/abs/b.swift")
+            let target = try? LoupeKit.Target.parse("mac:build/Fixture.app")
+            #expect(target?.locator == "/tmp/run-1/build/Fixture.app")
             #expect(LoupeMCPServer.directory(nil) == evidence)
             #expect(LoupeMCPServer.directory("/elsewhere")?.path == "/elsewhere")
         }

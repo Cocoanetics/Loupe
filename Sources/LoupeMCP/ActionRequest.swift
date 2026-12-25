@@ -35,7 +35,7 @@ struct ActionRequest {
     /// Getting to the screen the rest of the steps expect.
     private func arrivalActions() throws -> [UIAction] {
         var out: [UIAction] = []
-        if let launch { out.append(.launch(launch)) }
+        if let launch { out.append(.launch(Target.absoluteLocator(launch))) }
         if let open { out.append(.navigate(try EnvironmentInterpolation.expand(open))) }
         return out
     }

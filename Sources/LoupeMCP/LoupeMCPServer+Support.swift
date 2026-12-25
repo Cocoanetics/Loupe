@@ -249,7 +249,7 @@ extension LoupeMCPServer {
             } else {
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyyMMdd-HHmmss"
-                let safe = target.locator.replacingOccurrences(
+                let safe = target.shortName.replacingOccurrences(
                     of: "[^A-Za-z0-9._-]", with: "-", options: .regularExpression)
                 let base = LoupeMCPServer.directory(nil) ?? FileManager.default.temporaryDirectory
                 output = base.appendingPathComponent("loupe-\(safe)-\(formatter.string(from: Date())).mp4")

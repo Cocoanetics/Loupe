@@ -315,7 +315,7 @@ struct OutputFlags: ParsableArguments {
     /// The files to make for a recording of `target`. A Mac window — directly
     /// or through a session opened on one — defaults the App Store preset to Mac.
     func request(for target: Target) throws -> RecordingRequest {
-        let output = URL(fileURLWithPath: out ?? Out.timestampedName(target.locator, ext: "mp4"))
+        let output = URL(fileURLWithPath: out ?? Out.timestampedName(target.shortName, ext: "mp4"))
         let gifOnly = output.pathExtension.lowercased() == "gif"
         if appstore, gifOnly {
             throw ValidationError("--appstore makes a video; give `--out` an .mp4 name (add --gif for a GIF too).")

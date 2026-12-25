@@ -83,28 +83,52 @@ public struct Inventory: Codable, Sendable {
     /// `runningApplications` is readable from any thread, so this stays off the
     /// main actor: whatever else this process has queued there cannot delay it.
     private static func macApps(trusted: Bool, timeout: Float) -> [App] {
-        let running = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.bundleIdentifier != nil
-        }
-        return running.map { app in
-            let name = app.localizedName ?? app.bundleIdentifier ?? "?"
-            let pid = app.processIdentifier
-            var read = WindowRead(windows: [], error: nil)
-            if trusted {
-                read = CallTrace.during("reading the windows of \(name) (pid \(pid)) over Accessibility") {
-                    windowList(pid: pid, timeout: timeout)
-                }
+        NSWorkspace.shared.runningApplications.filter(isListed)
+            .map { entry(for: $0, trusted: trusted, timeout: timeout) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private static func isListed(_ app: NSRunningApplication) -> Bool {
+        app.activationPolicy == .regular && app.bundleIdentifier != nil
+    }
+
+    private static func entry(for app: NSRunningApplication, trusted: Bool, timeout: Float) -> App {
+        let name = app.localizedName ?? app.bundleIdentifier ?? "?"
+        let pid = app.processIdentifier
+        var read = WindowRead(windows: [], error: nil)
+        if trusted {
+            read = CallTrace.during("reading the windows of \(name) (pid \(pid)) over Accessibility") {
+                windowList(pid: pid, timeout: timeout)
             }
-            return App(
-                name: name,
-                bundleID: app.bundleIdentifier,
-                pid: pid,
-                active: app.isActive,
-                windows: read.windows.map(\.title),
-                windowIDs: read.windows.map(\.id),
-                windowsError: read.error)
         }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return App(
+            name: name,
+            bundleID: app.bundleIdentifier,
+            pid: pid,
+            active: app.isActive,
+            windows: read.windows.map(\.title),
+            windowIDs: read.windows.map(\.id),
+            windowsError: read.error)
+    }
+
+    /// The running app a `mac:` target names, matched as the Mac driver matches
+    /// it except that a partial name does not count. Nil when it is not running.
+    ///
+    /// A path or process id finds any app. A name or bundle id finds only one
+    /// ``collect(simulators:accessibilityTimeout:)`` lists: a background helper can
+    /// carry an app's name and run while the app itself is closed.
+    ///
+    /// - Parameter running: The process table to look in.
+    /// - Parameter accessibilityTimeout: As for ``collect(simulators:accessibilityTimeout:)``.
+    public static func app(
+        for target: Target, among running: [NSRunningApplication] = NSWorkspace.shared.runningApplications,
+        accessibilityTimeout: Float = accessibilityTimeout
+    ) -> App? {
+        guard target.surface == .mac else { return nil }
+        let candidates = target.namesOneCopy ? running : running.filter(isListed)
+        return MacDriver.applications(named: target.locator, among: candidates).first.map {
+            entry(for: $0, trusted: AXIsProcessTrusted(), timeout: accessibilityTimeout)
+        }
     }
 
     /// The available simulators, or why there are none to show.

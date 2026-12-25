@@ -85,7 +85,8 @@ public actor LoupeMCPServer {
     ///
     /// Targets: `https://example.com` or `web:<url>` for a page in an invisible
     /// web view; `mac:Safari`, `mac:com.apple.Safari`, `mac:pid:123`, `mac:Safari#2`
-    /// for a Mac app window; `sim:booted`, `sim:iPhone 17 Pro`, `sim:<udid>` for a
+    /// for a Mac app window, or `mac:/path/to/MyApp.app` for the copy running from
+    /// that path when several run; `sim:booted`, `sim:iPhone 17 Pro`, `sim:<udid>` for a
     /// simulator. Mac windows are captured even when occluded, minimized or hidden,
     /// and nothing is brought to the front — the user is never interrupted.
     /// - Parameter target: What to capture.
