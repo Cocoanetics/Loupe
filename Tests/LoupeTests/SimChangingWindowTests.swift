@@ -57,6 +57,32 @@ extension SimGeometryTests {
             try await expectRefusal("Row 2", list(1...5), then: list(0...4))
         }
 
+        /// Every row has the same button. The one of another row must not take its place, whether a row
+        /// has come in above or the row itself has gone.
+        @Test(arguments: [["Eve", "Ann", "Ben"], ["Ben", "Cleo"]])
+        func buttonOfAnotherRowIsNotTouched(_ now: [String]) async throws {
+            func chats(_ names: [String]) -> [String: Any] {
+                app([window(names.enumerated().map { index, name in
+                    node("cell", y: Double(index) * 44, [node("staticText", y: Double(index) * 44, label: name),
+                                                         node("button", y: Double(index) * 44, label: "Delete")])
+                })])
+            }
+            let fixture = GeometryFixture()
+            try await press("Delete", in: fixture, chats(["Ann", "Ben", "Cleo"]), then: chats(["Ann", "Ben"]))
+            #expect(fixture.actions.value.count == 1)
+            try await expectRefusal("Delete", chats(["Ann", "Ben", "Cleo"]), then: chats(now))
+        }
+
+        @Test func clockInItsRowMayRun() async throws {
+            func timers(_ left: String) -> [String: Any] {
+                app([window([node("cell", y: 0, [node("staticText", y: 0, label: left),
+                                                 node("button", y: 0, label: "Stop")])])])
+            }
+            let fixture = GeometryFixture()
+            try await press("Stop", in: fixture, timers("0:59 left"), then: timers("0:58 left"))
+            #expect(fixture.actions.value.count == 1)
+        }
+
         @Test func elementWithoutANameIsKnownByItsPlaceOnly() async throws {
             let nameless = node("image", y: 100), other = node("button", y: 300, label: "Other")
             let fixture = GeometryFixture()

@@ -69,7 +69,7 @@ extension SimDriver {
 
     /// With an element, the window is the one that holds it, and the runner refuses input once
     /// the element has moved or gone.
-    func inputGeometry(via bridge: Bridge, element: UINode? = nil) async throws -> SimulatorGeometry {
+    func inputGeometry(via bridge: Bridge, element: LocatedElement? = nil) async throws -> SimulatorGeometry {
         let first = try await bridge.geometry(element: element)
         try await Task.sleep(for: .milliseconds(100))
         let latest = try await bridge.geometry(element: element)
@@ -94,7 +94,9 @@ extension Frame {
 }
 
 extension Bridge {
-    func geometry(bundleID: String? = nil, element: UINode? = nil) async throws -> SimulatorGeometry {
+    func geometry(
+        bundleID: String? = nil, element: SimDriver.LocatedElement? = nil
+    ) async throws -> SimulatorGeometry {
         var body: [String: Any] = [:]
         if let bundleID { body["bundleID"] = bundleID }
         if let element { body["element"] = Self.reference(to: element) }
@@ -104,16 +106,13 @@ extension Bridge {
     }
 
     /// What the runner needs to find a described element again: its place in the tree, its
-    /// type and name, and the point its touch goes to.
-    private static func reference(to element: UINode) -> [String: Any] {
-        var reference: [String: Any] = ["id": element.id]
-        if let type = element.rawRole { reference["rawRole"] = type }
-        if let identifier = element.identifier { reference["identifier"] = identifier }
-        if let label = element.label { reference["label"] = label }
-        if let frame = element.frame {
-            reference["x"] = frame.centerX
-            reference["y"] = frame.centerY
-        }
+    /// type and name, the labels in its list row, and the point its touch goes to.
+    private static func reference(to element: SimDriver.LocatedElement) -> [String: Any] {
+        var reference: [String: Any] = ["id": element.node.id, "x": element.point.x, "y": element.point.y]
+        if let type = element.node.rawRole { reference["rawRole"] = type }
+        if let identifier = element.node.identifier { reference["identifier"] = identifier }
+        if let label = element.node.label { reference["label"] = label }
+        if let row = element.rowLabels { reference["rowLabels"] = row }
         return reference
     }
 }

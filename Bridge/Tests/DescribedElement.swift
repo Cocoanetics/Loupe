@@ -25,6 +25,15 @@ enum DescribedTree {
         }
     }
 
+    /// The labels in the list row that holds the node at `path`, or nil outside of lists.
+    static func rowLabels(containing path: String?, in nodes: [[String: Any]]) -> [String]? {
+        let row = nodes.last { node in
+            guard node["rawRole"] as? String == "cell", let id = node["id"] as? String, let path else { return false }
+            return path == id || path.hasPrefix(id + "/")
+        }
+        return row.map { flattened($0).compactMap { $0["label"] as? String } }
+    }
+
     static func frame(of node: [String: Any]) -> CGRect {
         guard let frame = node["frame"] as? [String: Double], let x = frame["x"], let y = frame["y"],
               let width = frame["width"], let height = frame["height"] else { return .null }
@@ -38,6 +47,8 @@ struct DescribedElement {
     let type: String?
     let identifier: String?
     let label: String?
+    /// The labels in its list row. Every row may have the same buttons.
+    let rowLabels: [String]?
     /// Its centre, which is where the touch goes.
     let point: CGPoint
 
@@ -49,27 +60,39 @@ struct DescribedElement {
         type = raw["rawRole"] as? String
         identifier = raw["identifier"] as? String
         label = raw["label"] as? String
+        rowLabels = raw["rowLabels"] as? [String]
         point = CGPoint(x: x, y: y)
     }
 
     /// Where the element is in a fresh tree, or nil once it has moved or gone.
     ///
     /// Whatever comes or goes shifts the paths and window numbers after it, so a path alone can
-    /// lead to something else by now. It has to have the same type and name, and the point must
-    /// still lie on it.
+    /// lead to something else by now. It has to have the same type and name, to be in the same
+    /// list row, and the point must still lie on it.
     func currentPath(in root: [String: Any]) -> String? {
-        let similar = DescribedTree.flattened(root).filter {
+        let nodes = DescribedTree.flattened(root)
+        let similar = nodes.filter {
             $0["rawRole"] as? String == type && $0["identifier"] as? String == identifier
+        }.map { node in
+            (node: node, name: Self.name(node["label"] as? String,
+                                         DescribedTree.rowLabels(containing: node["id"] as? String, in: nodes)))
         }
-        var same = similar.filter { $0["label"] as? String == label }
+        let name = Self.name(label, rowLabels)
+        var same = similar.filter { $0.name == name }
         if same.isEmpty {
-            // A clock or a counter in the label has moved on.
-            same = similar.filter { Self.withoutDigits($0["label"] as? String) == Self.withoutDigits(label) }
+            // A clock or a counter in the label or the row has moved on.
+            same = similar.filter { $0.name.map(Self.withoutDigits) == name.map(Self.withoutDigits) }
         }
-        let paths = same.filter { DescribedTree.frame(of: $0).contains(point) }.compactMap { $0["id"] as? String }
+        let paths = same.map(\.node).filter { DescribedTree.frame(of: $0).contains(point) }
+            .compactMap { $0["id"] as? String }
         if paths.contains(path) { return path }
         // Without a name, only its place tells it from others.
         return identifier == nil && label == nil ? nil : paths.first
+    }
+
+    /// Its own label, then those in its row. An element without a row is not one in an empty row.
+    private static func name(_ label: String?, _ rowLabels: [String]?) -> [String?] {
+        [label] + (rowLabels.map { ["row"] + $0 } ?? [])
     }
 
     private static func withoutDigits(_ label: String?) -> String? {
