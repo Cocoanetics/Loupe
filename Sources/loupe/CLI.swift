@@ -283,7 +283,7 @@ struct ActionFlags: ParsableArguments {
         // before setting would submit an empty form — which is exactly the bug this
         // ordering was written to prevent.
         var out: [UIAction] = []
-        out += launch.map { .launch($0) }
+        out += launch.map { .launch(Target.absoluteLocator($0)) }
         out += try open.map { UIAction.navigate(try EnvironmentInterpolation.expand($0)) }
         out += try set.compactMap { pair -> UIAction? in
             guard let equals = pair.firstIndex(of: "=") else { return nil }

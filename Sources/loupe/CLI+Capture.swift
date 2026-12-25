@@ -39,7 +39,7 @@ struct Capture: AsyncParsableCommand {
         }
         let data = try flags.postProcess(image)
         let url = try Out.write(
-            data, to: flags.out, fallback: Out.timestampedName(parsed.locator))
+            data, to: flags.out, fallback: Out.timestampedName(parsed.shortName))
         print("\(url.path)")
         let size = "\(Int(shot.pointSize.width))×\(Int(shot.pointSize.height))pt"
         FileHandle.standardError.write(

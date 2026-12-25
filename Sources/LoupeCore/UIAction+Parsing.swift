@@ -137,8 +137,9 @@ extension UIAction {
         switch kind {
             case "open", "navigate":
                 return .navigate(try EnvironmentInterpolation.expand(argument))
-            case "launch": return .launch(argument)
-            case "terminate": return .terminate(argument)
+            // The step may be carried out in another process, in another directory.
+            case "launch": return .launch(Target.absoluteLocator(argument))
+            case "terminate": return .terminate(Target.absoluteLocator(argument))
             // JavaScript is left alone: `$` is a variable name in half the web, and
             // `{}` is everywhere in it.
             case "eval": return .evaluate(argument)

@@ -129,7 +129,7 @@ extension Capture {
             throw LoupeError.failed("the host returned no image")
         }
         let url = try Out.write(
-            try flags.postProcess(shot), to: flags.out, fallback: Out.timestampedName(parsed.locator))
+            try flags.postProcess(shot), to: flags.out, fallback: Out.timestampedName(parsed.shortName))
         print(url.path)
     }
 }

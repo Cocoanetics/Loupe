@@ -1,7 +1,8 @@
 import AppKit
-import LoupeKit
+import LoupeMCP
 import Testing
 
+@testable import LoupeKit
 @testable import LoupeMac
 @testable import LoupeXCUI
 
@@ -78,9 +79,76 @@ import Testing
         #expect(try path("mac:/Build/Debug/Fixture.app") == "/Build/Debug/Fixture.app")
         #expect(try path("mac:~/Fixture.app/") == NSHomeDirectory() + "/Fixture.app")
         #expect(try path("mac:Debug/Fixture.app") == current + "/Debug/Fixture.app")
+        #expect(try path("mac:Debug/Fixture.app/") == current + "/Debug/Fixture.app")
         for other in ["mac:Fixture", "mac:com.example.app", "mac:pid:4711", "web:/Fixture.app", "sim:booted"] {
             #expect(try path(other) == nil, "\(other)")
         }
+    }
+
+    /// Two checkouts with the same layout, each running its own build: a target
+    /// typed in one still means that one when it is read in the other.
+    @Test func aStoredRelativePathKeepsNamingTheSameCopy() throws {
+        let apps = try FakeLaunchServices()
+        let checkouts = ["C#", "Other"].map { apps.root.appendingPathComponent($0, isDirectory: true) }
+        let pids = try checkouts.map { checkout in
+            let app = checkout.appendingPathComponent("build/Debug/Fixture.app", isDirectory: true)
+            try apps.createBundle(at: app)
+            return apps.run(app)
+        }
+        let store = apps.root.appendingPathComponent("current.json")
+        try Target.$workingDirectory.withValue(checkouts[0]) {
+            let typed = try Target.parse("mac:build/Debug/Fixture.app#main")
+            try CurrentTarget.save(CurrentTarget(target: typed.description), to: store)
+        }
+        let read = try Target.$workingDirectory.withValue(checkouts[1]) {
+            try CurrentTarget.resolve(nil, storeURL: store)
+        }
+        #expect(apps.driver.findApplication(matching: read.locator).map(\.processIdentifier) == [pids[0]])
+        #expect(read.windowTitle == "main")
+    }
+
+    /// Steps travel to a live session, whose process may run in another directory.
+    @Test func stepsNameTheAppInTheCallersDirectory() throws {
+        let typed = [
+            "terminate:build/Fixture.app", "launch: build/Fixture.app ", "launch:../Fixture.app",
+            "launch:com.example.app"
+        ]
+        let steps = try Target.$workingDirectory.withValue(URL(fileURLWithPath: "/checkout")) {
+            try typed.map { try UIAction.parse(step: $0).step }
+        }
+        #expect(steps == [
+            "terminate:/checkout/build/Fixture.app", "launch:/checkout/build/Fixture.app", "launch:/Fixture.app",
+            "launch:com.example.app"
+        ])
+    }
+
+    /// A script asks for its apps from inside the call a host is answering.
+    @Test func aHostedScriptNamesTheAppInTheCallersDirectory() async {
+        var options = Loupe.Options.default
+        options.driverFactory = { target, _ in throw LoupeError.failed("asked for \(target.locator)") }
+        let request = ScriptRequest(
+            source: "import XCUIAutomation\nXCUIApplication(target: \"mac:build/Fixture.app\").activate()",
+            options: options)
+        let context = LoupeCallContext(workingDirectory: URL(fileURLWithPath: "/checkout"))
+        let report = await context.perform { await LoupeScript.run(request, timeout: 10) }
+        #expect(report.error?.contains("asked for /checkout/build/Fixture.app") == true, "\(report.text)")
+    }
+
+    /// Whatever a folder is called, a target reads back as it was written.
+    @Test(arguments: [
+        ("mac:/C#/Fixture.app", "/C#/Fixture.app"), ("mac:/C#/Fixture.app#main", "/C#/Fixture.app"),
+        ("mac:/C#/Fixture.app@48211", "/C#/Fixture.app"), ("mac:/C@2/Fixture.app#A#2", "/C@2/Fixture.app"),
+        ("mac:/Fixture.app#Other.app", "/Fixture.app"), ("mac:Fixture#docs/notes.app", "Fixture")
+    ])
+    func aSelectorFollowsThePath(_ raw: String, _ locator: String) throws {
+        let target = try Target.parse(raw)
+        #expect(target.locator == locator)
+        #expect(target.description == raw)
+    }
+
+    @Test func aFileNameTakesTheAppAloneFromAPath() throws {
+        #expect(try Target.parse("mac:/Build/Debug/Fixture.app").shortName == "Fixture.app")
+        #expect(try Target.parse("mac:My App").shortName == "My App")
     }
 
     /// The state a script would see if only the apps in `apps` were running.
