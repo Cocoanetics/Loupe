@@ -37,6 +37,41 @@ struct SimGeometryTests {
         }
     }
 
+    @Test(arguments: ["press", "setValue", "doubleTap", "longPress", "scroll", "scrollTo"])
+    func elementAncestrySelectsWindowAmongOverlays(_ kind: String) async throws {
+        let fixture = GeometryFixture()
+        fixture.status.value = "ambiguous"
+        let frame = Frame(x: 100, y: 300, width: 40, height: 40)
+        fixture.roots.value = [UINode(id: "e", role: "application", children: [
+            UINode(id: "e/0", role: "window", rawRole: "window", children: []),
+            UINode(id: "e/1", role: "window", rawRole: "window", children: [
+                // Alerts normalize to windows too, but are not app.windows entries.
+                UINode(id: "e/1/0", role: "window", rawRole: "alert", children: [
+                    UINode(id: "e/1/0/0", role: "button", label: "Notification", frame: frame)
+                ])
+            ], nativeIdentity: "snapshot-window")
+        ])]
+        let action: UIAction
+        switch kind {
+            case "press": action = .press(node: "Notification")
+            case "setValue": action = .setValue(node: "Notification", value: "hello")
+            case "doubleTap": action = .doubleTap(node: "Notification")
+            case "longPress": action = .longPress(node: "Notification", duration: 1)
+            case "scroll": action = .scroll(dx: 0, dy: 100, node: "Notification")
+            default: action = .scrollTo(node: "Notification")
+        }
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        _ = try await SimDriver().performViaBridge(action, via: bridge)
+        #expect(fixture.requestedWindow.value == "window-1")
+        #expect(fixture.requestedSelection.value == "snapshot-window")
+        #expect(fixture.geometryReads.value == 2)
+        #expect(fixture.actions.value.count == (kind == "scrollTo" ? 0 : 1))
+        if kind != "scrollTo" {
+            #expect(fixture.actions.value.last?["geometryToken"] as? String == "fresh-token")
+        }
+    }
+
     @Test func leftRightRotationResizeAndScaleAreFreshOnReusedConnection() async throws {
         let fixture = GeometryFixture()
         let bridge = fixture.bridge()
@@ -237,6 +272,20 @@ struct SimGeometryTests {
 }
 
 extension SimGeometryTests {
+    @Test func staleDescribeSelectionNeverDeliversInput() async throws {
+        let fixture = GeometryFixture()
+        fixture.rejectSelection.value = true
+        fixture.roots.value = [UINode(id: "e/0", role: "window", rawRole: "window", children: [
+            UINode(id: "button", role: "button", frame: fixture.nodeFrame.value)
+        ], nativeIdentity: "removed-window")]
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        await #expect(throws: LoupeError.self) {
+            _ = try await SimDriver().performViaBridge(.press(node: "button"), via: bridge)
+        }
+        #expect(fixture.actions.value.isEmpty)
+    }
+
     @Test func inputIncludesClosedWindowAndDisplayEdges() async throws {
         let fixture = GeometryFixture()
         let bridge = fixture.bridge()

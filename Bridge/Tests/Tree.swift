@@ -13,6 +13,22 @@ enum Tree {
         node(of: try app.snapshot(), path: "e")
     }
 
+    static func windows(in node: [String: Any]) -> [[String: Any]] {
+        let children = (node["children"] as? [[String: Any]] ?? []).flatMap { windows(in: $0) }
+        return (node["rawRole"] as? String == "window" ? [node] : []) + children
+    }
+
+    static func bindingWindows(in node: [String: Any], identities: [String: String]) -> [String: Any] {
+        var result = node
+        if let path = node["id"] as? String, let identity = identities[path] {
+            result["nativeIdentity"] = identity
+        }
+        if let children = node["children"] as? [[String: Any]] {
+            result["children"] = children.map { bindingWindows(in: $0, identities: identities) }
+        }
+        return result
+    }
+
     /// - Parameter path: the element's position in the tree, used as its handle.
     ///   Index-based rather than anything semantic, because it has to survive
     ///   being sent to the host and quoted back — and, like every Loupe handle,

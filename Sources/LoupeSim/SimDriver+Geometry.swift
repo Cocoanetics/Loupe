@@ -67,10 +67,12 @@ extension SimDriver {
         try await bridge().geometry(bundleID: bundleID)
     }
 
-    func inputGeometry(via bridge: Bridge) async throws -> SimulatorGeometry {
-        let first = try await bridge.geometry()
+    func inputGeometry(
+        via bridge: Bridge, windowID: String? = nil, windowSelection: String? = nil
+    ) async throws -> SimulatorGeometry {
+        let first = try await bridge.geometry(windowID: windowID, windowSelection: windowSelection)
         try await Task.sleep(for: .milliseconds(100))
-        let latest = try await bridge.geometry()
+        let latest = try await bridge.geometry(windowID: windowID, windowSelection: windowSelection)
         guard first.signature == latest.signature else {
             throw LoupeError.failed("simulator geometry is transitioning; retry after the window settles")
         }
@@ -92,8 +94,13 @@ extension Frame {
 }
 
 extension Bridge {
-    func geometry(bundleID: String? = nil) async throws -> SimulatorGeometry {
-        let reply = try await send("/geometry", body: bundleID.map { ["bundleID": $0] } ?? [:])
+    func geometry(
+        bundleID: String? = nil, windowID: String? = nil, windowSelection: String? = nil
+    ) async throws -> SimulatorGeometry {
+        var body = bundleID.map { ["bundleID": $0] } ?? [:]
+        body["windowID"] = windowID
+        body["windowSelection"] = windowSelection
+        let reply = try await send("/geometry", body: body)
         return try JSONDecoder().decode(
             SimulatorGeometry.self, from: JSONSerialization.data(withJSONObject: reply))
     }
