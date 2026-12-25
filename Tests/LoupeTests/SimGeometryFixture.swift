@@ -7,6 +7,8 @@ import Testing
 final class GeometryFixture: Sendable {
     private let udid = UUID().uuidString
     let roots = Locked<[UINode]?>(nil)
+    /// What the app shows, as the runner describes it. It goes on to the next screen once it has been described.
+    let screens = Locked<[[String: Any]]>([])
     let frame = Locked(Frame(x: 420, y: 80, width: 400, height: 600))
     let visibleFrame = Locked<Frame?>(nil)
     let nodeFrame = Locked(Frame(x: 600, y: 360, width: 40, height: 40))
@@ -52,7 +54,10 @@ final class GeometryFixture: Sendable {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
             let element = body["element"] as? [String: Any]
-            if let element { requestedElements.value += [element] }
+            if let element {
+                requestedElements.value += [element]
+                if let screen = screens.value.first { find(element, in: screen) }
+            }
             if element != nil, elementIsStale.value {
                 return (400, try JSONSerialization.data(withJSONObject: ["error": "stale element"]))
             }
@@ -75,11 +80,7 @@ final class GeometryFixture: Sendable {
             ]
         } else if path == "/describe" {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
-            if let roots = roots.value {
-                result = ["roots": try JSONSerialization.jsonObject(with: JSONEncoder().encode(roots))]
-            } else {
-                result = ["roots": [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]]
-            }
+            result = ["roots": try describedRoots()]
         } else if path == "/health" {
             result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
                       "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]
@@ -91,10 +92,33 @@ final class GeometryFixture: Sendable {
                 try JSONSerialization.data(withJSONObject: result))
     }
 
+    private func describedRoots() throws -> Any {
+        if let screen = screens.value.first {
+            if screens.value.count > 1 { screens.value.removeFirst() }
+            return [screen]
+        }
+        if let roots = roots.value { return try JSONSerialization.jsonObject(with: JSONEncoder().encode(roots)) }
+        return [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]
+    }
+
+    /// The runner's own code decides whether the element is still there, and in which window.
+    private func find(_ element: [String: Any], in screen: [String: Any]) {
+        let window = DescribedElement(element)?.currentPath(in: screen)
+            .flatMap { DescribedTree.windowIndex(containing: $0, in: screen) }
+        elementIsStale.value = window == nil
+        elementWindow.value = "window-\(window ?? 0)"
+    }
+
     private func windows(_ frame: Frame) -> [[String: Any]] {
         func window(_ index: Int, _ frame: Frame) -> [String: Any] {
             ["id": "window-\(index)", "identifier": index == 0 ? "content" : "", "frame": Self.raw(frame),
              "visibleBounds": Self.raw(visibleFrame.value ?? frame), "isHittable": true]
+        }
+        if let screen = screens.value.first {
+            return DescribedTree.windows(in: screen).enumerated().map { index, described in
+                let frame = DescribedTree.frame(of: described)
+                return window(index, Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height))
+            }
         }
         switch status.value {
             case "missing": return []

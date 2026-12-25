@@ -8,12 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		46B0DEA7DB8B6F505420C31A /* BridgeServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A81CAA67EDD4EDE99592A2 /* BridgeServer.swift */; };
+		5123EE78A6B1EB083B57C25C /* DescribedElement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F25B49F0EE7118615216891 /* DescribedElement.swift */; };
 		9E80490F45E7CB249B0F0D76 /* Tree.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFE5FFA880B9C752E9AE76C9 /* Tree.swift */; };
 		D13843E58FCD1BF1DD00E1B9 /* HTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE8C46F51849581D247C4814 /* HTTP.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		16A81CAA67EDD4EDE99592A2 /* BridgeServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeServer.swift; sourceTree = "<group>"; };
+		5F25B49F0EE7118615216891 /* DescribedElement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DescribedElement.swift; sourceTree = "<group>"; };
 		BE8C46F51849581D247C4814 /* HTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTP.swift; sourceTree = "<group>"; };
 		C182D4C713BF0634A2B6BE00 /* LoupeBridgeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LoupeBridgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DFE5FFA880B9C752E9AE76C9 /* Tree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tree.swift; sourceTree = "<group>"; };
@@ -32,6 +34,7 @@
 			isa = PBXGroup;
 			children = (
 				16A81CAA67EDD4EDE99592A2 /* BridgeServer.swift */,
+				5F25B49F0EE7118615216891 /* DescribedElement.swift */,
 				BE8C46F51849581D247C4814 /* HTTP.swift */,
 				DFE5FFA880B9C752E9AE76C9 /* Tree.swift */,
 			);
@@ -105,6 +108,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				46B0DEA7DB8B6F505420C31A /* BridgeServer.swift in Sources */,
+				5123EE78A6B1EB083B57C25C /* DescribedElement.swift in Sources */,
 				D13843E58FCD1BF1DD00E1B9 /* HTTP.swift in Sources */,
 				9E80490F45E7CB249B0F0D76 /* Tree.swift in Sources */,
 			);

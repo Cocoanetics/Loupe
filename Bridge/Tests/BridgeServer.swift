@@ -213,72 +213,6 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
         XCTAssertEqual(try AppSession.signature(settling), try AppSession.signature(settled))
     }
 
-    /// A tree of full-screen windows, each with a column of buttons 40 points high.
-    @MainActor
-    private func tree(_ windows: [String?]...) -> [String: Any] {
-        func node(_ id: String, _ type: String, _ y: Double, _ height: Double,
-                  label: String? = nil, _ children: [[String: Any]] = []) -> [String: Any] {
-            var node: [String: Any] = ["id": id, "rawRole": type, "children": children,
-                                       "frame": ["x": 0, "y": y, "width": 402, "height": height] as [String: Double]]
-            node["label"] = label
-            return node
-        }
-        return node("e", "application", 0, 874, windows.enumerated().map { index, labels in
-            node("e/\(index)", "window", 0, 874, labels.enumerated().map { row, label in
-                node("e/\(index)/\(row)", "button", Double(row) * 40, 40, label: label)
-            })
-        })
-    }
-
-    @MainActor
-    private func windowIndex(of label: String?, at path: String, row: Int, in root: [String: Any]) throws -> Int? {
-        var raw: [String: Any] = ["id": path, "rawRole": "button", "x": 201, "y": Double(row) * 40 + 20]
-        raw["label"] = label
-        return try DescribedElement(raw).currentPath(in: root).flatMap { Tree.windowIndex(containing: $0, in: root) }
-    }
-
-    @MainActor
-    func testElementOfARemovedWindowIsNotReplaced() throws {
-        func banner(in root: [String: Any]) throws -> Int? {
-            try windowIndex(of: "Notification", at: "e/1/0", row: 0, in: root)
-        }
-        XCTAssertEqual(try banner(in: tree(["Home"], ["Notification"], ["Dock"])), 1)
-        // The window after the banner's gets its number, and its button the banner's path.
-        XCTAssertNil(try banner(in: tree(["Home"], ["Dock"])))
-        XCTAssertNil(try banner(in: tree(["Home"])))
-        // Without the window before it, the banner is still there, under another number.
-        XCTAssertEqual(try banner(in: tree(["Notification"], ["Dock"])), 0)
-    }
-
-    @MainActor
-    func testElementIsFoundAgainByTypeNameAndPlace() throws {
-        func row(_ label: String?, _ labels: [String?]) throws -> Int? {
-            try windowIndex(of: label, at: "e/0/1", row: 1, in: tree(labels))
-        }
-        XCTAssertEqual(try row("Play", ["Back", "Play"]), 0)
-        XCTAssertNil(try row("Play", ["Back", "Pause"]))
-        XCTAssertNil(try row("Play", ["Play", "Back"]), "it has moved up")
-        // A running clock is the same control. Numbered rows are not, once they have moved.
-        XCTAssertEqual(try row("Timer 0:59", ["Back", "Timer 1:00"]), 0)
-        XCTAssertNil(try row("Row 1", ["Back", "Row 0", "Row 1"]))
-        // Without a name there is only the place.
-        XCTAssertEqual(try row(nil, ["Back", nil]), 0)
-        XCTAssertNil(try row(nil, ["Back"]))
-    }
-
-    @MainActor
-    func testAlertCountsAsPartOfItsWindow() {
-        let root: [String: Any] = ["id": "e", "rawRole": "application", "children": [
-            ["id": "e/0", "rawRole": "window"],
-            ["id": "e/1", "rawRole": "window", "children": [
-                ["id": "e/1/0", "rawRole": "alert", "children": [["id": "e/1/0/0", "rawRole": "button"]]]
-            ]],
-            ["id": "e/2", "rawRole": "button"]
-        ]]
-        XCTAssertEqual(Tree.windowIndex(containing: "e/1/0/0", in: root), 1)
-        XCTAssertNil(Tree.windowIndex(containing: "e/2", in: root))
-    }
-
     @MainActor
     func testGeometryRejectsStaleSelection() throws {
         let session = AppSession(token: "test")
@@ -420,7 +354,7 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     private func describe(_ element: XCUIElement, session: AppSession) throws -> [String: Any] {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         let roots = try XCTUnwrap(session.handle(request("/describe")).body["roots"] as? [[String: Any]])
-        var described = try XCTUnwrap(roots.flatMap { Tree.flattened($0) }.first {
+        var described = try XCTUnwrap(roots.flatMap { DescribedTree.flattened($0) }.first {
             $0["identifier"] as? String ?? "" == element.identifier && $0["label"] as? String ?? "" == element.label
         })
         described["children"] = nil
@@ -974,7 +908,10 @@ private final class AppSession {
                 case "/geometry":
                     let identifier = request.body["bundleID"] == nil ? bundleID : try request.string("bundleID")
                     let target = identifier.map { XCUIApplication(bundleIdentifier: $0) }
-                    let element = try request.body["element"].map { try DescribedElement($0) }
+                    let element = DescribedElement(request.body["element"])
+                    guard element != nil || request.body["element"] == nil else {
+                        throw BridgeError("an element needs an id and a point")
+                    }
                     var result = try geometry(app: target, bundleID: identifier, element: element)
                     let signature = try Self.signature(result)
                     let token = UUID().uuidString
@@ -1132,10 +1069,10 @@ private final class AppSession {
         guard let path = element.currentPath(in: root) else {
             throw BridgeError("stale element: it has moved or gone since it was described; describe again and retry")
         }
-        guard let index = Tree.windowIndex(containing: path, in: root) else { return nil }
-        let window = Tree.windows(in: root)[index]
+        guard let index = DescribedTree.windowIndex(containing: path, in: root) else { return nil }
+        let window = DescribedTree.windows(in: root)[index]
         return Self.candidate(
-            index, window["identifier"] as? String ?? "", Tree.frame(of: window), display: display
+            index, window["identifier"] as? String ?? "", DescribedTree.frame(of: window), display: display
         ) {
             // XCUI tries the middle of a window. In a banner's or a keyboard's that is the app below.
             app.windows.element(boundBy: index).isHittable || Tree.element(at: path, in: app).isHittable
