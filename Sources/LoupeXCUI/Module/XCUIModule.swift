@@ -55,7 +55,8 @@ public struct XCUIModule: BuiltinModule {
         unless launchEnvironment or launchArguments are set: then a simulator \
         restarts the app with them, a Mac refuses an app that is already running, \
         and pages and sessions refuse them. activate() never restarts a running \
-        app; one that is not running is started with them.
+        app; one that is not running is started with them. On a Mac it refuses \
+        them when the app is given by path and only another copy of it is running.
         """,
         """
         The keyed subscript also accepts a substring of the label, ranked below \
