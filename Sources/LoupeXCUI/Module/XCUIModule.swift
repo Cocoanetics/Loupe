@@ -57,7 +57,8 @@ public struct XCUIModule: BuiltinModule {
         and pages and sessions refuse them. activate() never restarts a running \
         app; one that is not running is started with them. On a Mac, an app given \
         by path is the copy running from there, in every step; while only another \
-        copy of it is running, activate() refuses them too.
+        copy of it is running, launch() and activate() refuse, with launch \
+        options or without: quit that copy with terminate(), or name it.
         """,
         """
         The keyed subscript also accepts a substring of the label, ranked below \
