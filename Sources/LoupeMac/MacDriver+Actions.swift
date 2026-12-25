@@ -31,9 +31,9 @@ extension MacDriver {
     }
 
     /// `.launch` is the one verb that legitimately runs against a target that
-    /// does not exist yet. `.terminate` looks the process up itself and needs
-    /// no window, so a windowless app can still be asked to quit. Everything
-    /// else needs the app resolved.
+    /// does not exist yet. `.terminate` looks the process up itself, refuses
+    /// several matches, and needs no window, so a windowless app can still be
+    /// asked to quit. Everything else needs the app resolved.
     private func requireResolvedUnlessLaunching(_ action: UIAction) throws {
         switch action {
             case .launch, .terminate: break

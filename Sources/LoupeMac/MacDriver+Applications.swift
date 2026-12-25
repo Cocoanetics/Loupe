@@ -151,7 +151,7 @@ extension MacDriver {
         // have found this process with no window, and that stored failure must
         // not outlive the open that was meant to give it one. A remaining
         // failure is stored by reresolve() and describes the app as it is now.
-        try? await reresolve()
+        try? reresolve()
         return ActionResult(
             message: "launched \(url.lastPathComponent) as pid \(pid) without activating it; "
                 + "\(windowCount) window(s) available",
@@ -221,10 +221,12 @@ extension MacDriver {
 
     func terminate(_ locator: String) async throws -> ActionResult {
         let wanted = locator.isEmpty ? appLocator : locator
-        guard let application = findApplication(matching: wanted).first else {
+        let matches = findApplication(matching: wanted)
+        guard let application = matches.first else {
             throw LoupeError.targetNotFound(
                 "no running application matches '\(wanted)' — nothing to terminate")
         }
+        guard matches.count == 1 else { throw Self.ambiguity(of: wanted, among: matches) }
         let name = application.localizedName ?? wanted
         let pid = application.processIdentifier
         // terminate(), never forceTerminate(): a polite quit lets the app save the

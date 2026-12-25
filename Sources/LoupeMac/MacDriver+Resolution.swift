@@ -114,25 +114,27 @@ extension MacDriver {
                 "\(appLocator) is not running. Loupe does not launch apps implicitly; use the launch "
                     + "action if that is what you want. Running applications: \(runningAppSummary())")
         }
-        if matches.count > 1 {
-            // Ambiguity is a correctness problem, not a warning: acting on the wrong
-            // app is indistinguishable from acting on nothing. Copies of one app
-            // share name and bundle id, so what tells them apart is listed.
-            let listed = matches.map { match in
-                let name = match.localizedName ?? match.bundleIdentifier ?? "?"
-                return "\(name) (pid:\(match.processIdentifier), \(match.bundleURL?.path ?? "no bundle"))"
-            }
-            throw LoupeError.targetNotFound(
-                "'\(appLocator)' matches \(matches.count) running applications: "
-                    + "\(listed.joined(separator: ", ")) — use a bundle id, a path or pid:N to "
-                    + "disambiguate")
-        }
+        guard matches.count == 1 else { throw Self.ambiguity(of: appLocator, among: matches) }
         runningApplication = application
         let element = AXUIElementCreateApplication(application.processIdentifier)
         // Without a timeout a hung app would hang the walk with it; 2s is long
         // enough for a busy app and short enough to report.
         AXUIElementSetMessagingTimeout(element, 2.0)
         applicationElement = element
+    }
+
+    /// Ambiguity is a correctness problem, not a warning: acting on the wrong
+    /// app is indistinguishable from acting on nothing. Copies of one app
+    /// share name and bundle id, so what tells them apart is listed.
+    static func ambiguity(of locator: String, among matches: [NSRunningApplication]) -> LoupeError {
+        let listed = matches.map { match in
+            let name = match.localizedName ?? match.bundleIdentifier ?? "?"
+            return "\(name) (pid:\(match.processIdentifier), \(match.bundleURL?.path ?? "no bundle"))"
+        }
+        return LoupeError.targetNotFound(
+            "'\(locator)' matches \(matches.count) running applications: "
+                + "\(listed.joined(separator: ", ")) — use a bundle id, a path or pid:N to "
+                + "disambiguate")
     }
 
     private func runningAppSummary() -> String {

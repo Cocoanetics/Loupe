@@ -45,6 +45,44 @@ import Testing
         try await expectNoWindows(from: driver, named: "Fixture Now")
     }
 
+    /// A slow start: the window comes only after the open has returned. Later
+    /// verbs look again instead of repeating what was found then.
+    @Test(arguments: ["launch", "activate"])
+    func aWindowThatComesAfterTheOpenIsFoundByTheNextDescribe(_ verb: String) async throws {
+        let apps = try FakeLaunchServices()
+        let pid = apps.run(apps.debug)
+        let windows = FakeWindows()
+        let driver = driver(for: apps, windows: windows)
+        try await driver.prepare()
+        _ = try await start(verb, driver, apps)
+        try await expectNoWindows(from: driver)
+
+        windows.show(count: 1, pid: pid)
+        let nodes = try await driver.describe(.default)
+        #expect(!nodes.isEmpty)
+        #expect(driver.runningApplication?.processIdentifier == pid)
+    }
+
+    /// A name shared by two running copies says nothing about which one to quit.
+    @Test func terminateRefusesANameThatTwoCopiesShare() async throws {
+        let apps = try FakeLaunchServices()
+        apps.run(apps.debug)
+        let release = apps.run(apps.release)
+        let driver = driver(for: apps, windows: FakeWindows())
+        try await driver.prepare()
+        do {
+            _ = try await driver.perform(.terminate(apps.bundleID))
+            Issue.record("expected terminate to refuse an ambiguous name")
+        } catch LoupeError.targetNotFound(let message) {
+            #expect(message.contains("matches 2 running applications"))
+        }
+        #expect(apps.running.allSatisfy { !$0.isTerminated })
+
+        let result = try await driver.perform(.terminate(apps.release.path))
+        #expect(result.ok)
+        #expect(apps.running.filter(\.isTerminated).map(\.processIdentifier) == [release])
+    }
+
     /// Quitting needs the process, not a window. A saved "no windows" failure
     /// must not stop the polite quit request.
     @Test func terminateQuitsAWindowlessApp() async throws {

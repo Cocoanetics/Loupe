@@ -149,10 +149,12 @@ public final class MacDriver: AppLaunchingDriver {
     /// Why the target could not be resolved, if it could not.
     private var resolutionFailure: Error?
 
-    /// Rethrow the deferred resolution failure for verbs that cannot proceed
-    /// without a running application.
+    /// For the verbs that cannot proceed without a running application and its
+    /// window. After a stored failure this looks again: the app may have started
+    /// or opened its window since, e.g. a slow start whose window came only
+    /// after `.launch` had returned.
     func requireResolved() throws {
-        if let resolutionFailure { throw resolutionFailure }
+        if resolutionFailure != nil { try reresolve() }
     }
 
     /// Re-resolve after something changed the world, e.g. a launch.
@@ -162,7 +164,7 @@ public final class MacDriver: AppLaunchingDriver {
     /// tokens stay: each still names the one object it was issued for. A failure
     /// is stored the same way ``prepare()`` stores it, and describes the app as
     /// it is now.
-    func reresolve() async throws {
+    func reresolve() throws {
         resolutionFailure = nil
         windowElement = nil
         nodeIndex.removeAll()
