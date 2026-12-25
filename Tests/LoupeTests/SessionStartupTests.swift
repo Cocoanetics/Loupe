@@ -71,7 +71,6 @@ import Testing
         try child.run()
         defer {
             if child.isRunning { child.terminate() }
-            child.waitUntilExit()
             LiveSession.remove(name)
         }
         // Pre-cancel so the descriptor cannot be accepted as a successful start.
@@ -104,11 +103,8 @@ import Testing
         child.executableURL = URL(fileURLWithPath: running ? "/bin/sleep" : "/usr/bin/true")
         child.arguments = running ? ["30"] : []
         try child.run()
-        if !running { child.waitUntilExit() }
-        defer {
-            if child.isRunning { child.terminate() }
-            child.waitUntilExit()
-        }
+        defer { if child.isRunning { child.terminate() } }
+        while !running, child.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         do {
             _ = try await LiveSession.waitForStartup(
                 child, name: "startup-test-\(UUID().uuidString)", logURL: logURL, timeout: 0)

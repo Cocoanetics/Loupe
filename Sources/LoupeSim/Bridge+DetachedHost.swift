@@ -30,8 +30,18 @@ extension Bridge {
             var attributes: posix_spawnattr_t?
             try check(posix_spawnattr_init(&attributes))
             defer { posix_spawnattr_destroy(&attributes) }
+            // A child inherits the signals its parent ignores and its thread blocks. SIGTERM is one
+            // of them: commands ignore it, and threads of Swift's pool block it. Without it, a later
+            // command could not stop this host.
+            var mask = sigset_t()
+            sigemptyset(&mask)
+            try check(posix_spawnattr_setsigmask(&attributes, &mask))
+            var defaults = sigset_t()
+            sigfillset(&defaults)
+            try check(posix_spawnattr_setsigdefault(&attributes, &defaults))
             try check(posix_spawnattr_setflags(
-                &attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT)))
+                &attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+                    | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)))
 
             var actions: posix_spawn_file_actions_t?
             try check(posix_spawn_file_actions_init(&actions))

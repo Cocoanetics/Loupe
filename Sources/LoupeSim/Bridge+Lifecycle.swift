@@ -275,14 +275,10 @@ extension Bridge {
     }
 
     /// Stop any xcodebuild still hosting a runner for this device.
-    private static func stopXcodebuild(for udid: String) async {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        process.arguments = ["-f", "xcodebuild test-without-building.*\(udid)"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try? process.run()
-        process.waitUntilExit()
+    static func stopXcodebuild(for udid: String) async {
+        _ = try? await runTool(
+            executable: URL(fileURLWithPath: "/usr/bin/pkill"),
+            arguments: ["-f", "xcodebuild test-without-building.*\(udid)"], timeout: 10)
         // pkill returns before the process is gone; give it a beat so the port
         // it held is free.
         try? await Task.sleep(for: .milliseconds(600))
