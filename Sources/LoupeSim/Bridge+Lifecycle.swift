@@ -276,12 +276,25 @@ extension Bridge {
 
     /// Stop any xcodebuild still hosting a runner for this device.
     static func stopXcodebuild(for udid: String) async {
-        _ = try? await runTool(
-            executable: URL(fileURLWithPath: "/usr/bin/pkill"),
-            arguments: ["-f", "xcodebuild test-without-building.*\(udid)"], timeout: 10)
+        guard await signalXcodebuild(for: udid, "-TERM") else { return }
         // pkill returns before the process is gone; give it a beat so the port
         // it held is free.
         try? await Task.sleep(for: .milliseconds(600))
+        // An xcodebuild started by an older Loupe inherited an ignored or blocked
+        // SIGTERM. Two of them would compete for the device's XCTest session, so
+        // whatever is left is killed, and gone before the next one starts.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while await signalXcodebuild(for: udid, "-KILL"), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Whether there was an xcodebuild for this device to signal. A cancelled task signals none.
+    private static func signalXcodebuild(for udid: String, _ signal: String) async -> Bool {
+        let result = try? await runTool(
+            executable: URL(fileURLWithPath: "/usr/bin/pkill"),
+            arguments: [signal, "-f", "xcodebuild test-without-building.*\(udid)"], timeout: 10)
+        return result?.status == 0
     }
 
     private static func xctestrunURL() -> URL? {

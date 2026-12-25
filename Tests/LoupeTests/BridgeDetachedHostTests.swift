@@ -62,13 +62,15 @@ struct BridgeDetachedHostTests {
     }
 
     /// pkill matches whole command lines, so a shell with the right arguments stands in for xcodebuild.
-    @Test func stopsOnlyTheXcodebuildOfTheDevice() async throws {
+    /// One started by an older Loupe has inherited an ignored SIGTERM, and `trap ''` ignores it the same way.
+    @Test(arguments: ["", "trap '' TERM; "])
+    func stopsOnlyTheXcodebuildOfTheDevice(setup: String) async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("loupe-stop-xcodebuild-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let devices = [UUID().uuidString, UUID().uuidString]
-        let script = #"printf '%s\n' "$$" > "$2"; /bin/sleep 30; :"#
+        let script = setup + #"printf '%s\n' "$$" > "$2"; /bin/sleep 30; :"#
         let hosts = try devices.map {
             try Bridge.DetachedHost.launch([
                 "/bin/sh", "-c", script, "xcodebuild test-without-building", $0,
