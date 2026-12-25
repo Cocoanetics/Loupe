@@ -72,15 +72,23 @@ extension MacDriver {
     /// hands back the running copy when there is one. Quitting it here is not
     /// this driver's call to make — it may hold someone's unsaved work — so a
     /// running app with options to deliver is refused instead.
+    ///
+    /// Without options there is nothing for a running copy to miss, so the one
+    /// the locator names is brought forward, as ``activate(_:arguments:environment:)``
+    /// does.
     public func launch(
         _ locator: String, arguments: [String], environment: [String: String]
     ) async throws -> ActionResult {
+        guard !arguments.isEmpty || !environment.isEmpty else {
+            return try await activate(locator, arguments: [], environment: [:])
+        }
         let url = try applicationURL(for: locator)
         return try await open(url, arguments: arguments, environment: environment) { _ in false }
     }
 
-    /// Opens the app at `url`. With options to deliver, that has to start a new
-    /// process or bring forward a running copy that `mayReuse` accepts.
+    /// Opens the app at `url`, bringing forward a running copy that `mayReuse`
+    /// accepts or starting a new process. Fails when the options reached neither,
+    /// or when macOS brings forward another copy although an accepted one runs.
     private func open(
         _ url: URL, arguments: [String], environment: [String: String],
         mayReuse: (NSRunningApplication) -> Bool
@@ -112,12 +120,13 @@ extension MacDriver {
         // NSWorkspace can still hand back the wrong running copy, or one the check
         // above missed, and that copy never saw the options. A process older than
         // this request is not one it started.
-        if deliversOptions {
-            let known = copies.first { $0.processIdentifier == pid }
-            if let copy = known ?? NSRunningApplication(processIdentifier: pid), !mayReuse(copy),
-                known != nil || (copy.launchDate ?? requested) < requested.addingTimeInterval(-1) {
-                throw optionsNotDelivered(url, running: copy)
-            }
+        let known = copies.first { $0.processIdentifier == pid }
+        if let copy = known ?? NSRunningApplication(processIdentifier: pid), !mayReuse(copy),
+            known != nil || (copy.launchDate ?? requested) < requested.addingTimeInterval(-1) {
+            if deliversOptions { throw optionsNotDelivered(url, running: copy) }
+            // With only another copy running, bringing that one forward still
+            // counts as success (undecided, see #90).
+            if !reusable.isEmpty { throw otherCopyOpened(url, copy) }
         }
 
         // An app is not useful the instant it launches: wait for a window to
@@ -151,14 +160,20 @@ extension MacDriver {
         }
     }
 
+    private func runs(_ application: NSRunningApplication, from url: URL) -> Bool {
+        Self.runs(application, from: url, fileIdentity: launchOperations.fileIdentity)
+    }
+
     /// Matched by filesystem identity after following symlinks: a symlinked or
     /// differently cased path to the same bundle reads as the same copy, while
     /// distinct installations on a case-sensitive volume stay distinct.
-    private func runs(_ application: NSRunningApplication, from url: URL) -> Bool {
+    nonisolated private static func runs(
+        _ application: NSRunningApplication, from url: URL, fileIdentity: (URL) -> FileIdentity?
+    ) -> Bool {
         guard let bundleURL = application.bundleURL, bundleURL.isFileURL, url.isFileURL else {
             return false
         }
-        switch (launchOperations.fileIdentity(bundleURL), launchOperations.fileIdentity(url)) {
+        switch (fileIdentity(bundleURL), fileIdentity(url)) {
             case let (runningID?, targetID?):
                 return runningID == targetID
             case (nil, nil):
@@ -169,14 +184,21 @@ extension MacDriver {
     }
 
     private func optionsNotDelivered(_ url: URL, running copy: NSRunningApplication) -> LoupeError {
-        var name = url.lastPathComponent
-        if !runs(copy, from: url) {
-            // Copies share a name, so say which one is in the way.
-            name = "another copy of \(name) (\(copy.bundleURL?.path ?? "pid \(copy.processIdentifier)"))"
-        }
+        let name = runs(copy, from: url) ? url.lastPathComponent : Self.otherCopy(copy, of: url)
         return LoupeError.unsupported(
             "launchEnvironment/launchArguments were set, but \(name) is "
                 + "already running and would not see them. Quit it first, or drop them.")
+    }
+
+    private func otherCopyOpened(_ url: URL, _ copy: NSRunningApplication) -> LoupeError {
+        LoupeError.failed(
+            "\(url.path) is running, but macOS brought forward \(Self.otherCopy(copy, of: url)) "
+                + "instead. Quit that copy and try again.")
+    }
+
+    /// Copies share a name, so this says which one is in the way.
+    private static func otherCopy(_ copy: NSRunningApplication, of url: URL) -> String {
+        "another copy of \(url.lastPathComponent) (\(copy.bundleURL?.path ?? "pid \(copy.processIdentifier)"))"
     }
 
     func terminate(_ locator: String) async throws -> ActionResult {
@@ -213,24 +235,13 @@ extension MacDriver {
 
     // MARK: - Finding applications
 
-    /// Bundle id, then exact name, then unique case-insensitive partial name —
-    /// in that order, so an exact match always beats a fuzzy one.
+    /// What ``applications(named:among:)`` finds, then unique case-insensitive
+    /// partial name — in that order, so an exact match always beats a fuzzy one.
     func findApplication(matching locator: String) -> [NSRunningApplication] {
-        if locator.lowercased().hasPrefix("pid:") {
-            let raw = String(locator.dropFirst(4)).trimmingCharacters(in: .whitespaces)
-            guard let pid = pid_t(raw), let application = NSRunningApplication(processIdentifier: pid)
-            else { return [] }
-            return [application]
-        }
         let running = launchOperations.running()
-        let byBundle = running.filter {
-            $0.bundleIdentifier?.caseInsensitiveCompare(locator) == .orderedSame
-        }
-        if !byBundle.isEmpty { return byBundle }
-        let byName = running.filter {
-            $0.localizedName?.caseInsensitiveCompare(locator) == .orderedSame
-        }
-        if !byName.isEmpty { return byName }
+        let named = Self.applications(
+            named: locator, among: running, fileIdentity: launchOperations.fileIdentity)
+        if !named.isEmpty || Target(surface: .mac, locator: locator).namesOneCopy { return named }
         return running.filter {
             $0.activationPolicy == .regular
                 && (($0.localizedName ?? "").localizedCaseInsensitiveContains(locator)
@@ -238,11 +249,42 @@ extension MacDriver {
         }
     }
 
+    /// The apps among `running` that `locator` names exactly: by process id,
+    /// bundle id, path or full name, whichever finds one first. A path finds only
+    /// the copy running from there, however many share its bundle id.
+    ///
+    /// `nonisolated`, so asking whether an app runs need not wait for the main actor.
+    nonisolated public static func applications(
+        named locator: String, among running: [NSRunningApplication]
+    ) -> [NSRunningApplication] {
+        applications(named: locator, among: running, fileIdentity: fileIdentity(of:))
+    }
+
+    nonisolated private static func applications(
+        named locator: String, among running: [NSRunningApplication], fileIdentity: (URL) -> FileIdentity?
+    ) -> [NSRunningApplication] {
+        let target = Target(surface: .mac, locator: locator)
+        if let pid = target.processIdentifier {
+            let application = running.first { $0.processIdentifier == pid }
+                ?? NSRunningApplication(processIdentifier: pid)
+            return application.map { [$0] } ?? []
+        }
+        let byBundle = running.filter {
+            $0.bundleIdentifier?.caseInsensitiveCompare(locator) == .orderedSame
+        }
+        if !byBundle.isEmpty { return byBundle }
+        if let url = target.bundleURL {
+            return running.filter { runs($0, from: url, fileIdentity: fileIdentity) }
+        }
+        return running.filter {
+            $0.localizedName?.caseInsensitiveCompare(locator) == .orderedSame
+        }
+    }
+
     /// Resolve a launch locator to an app bundle: a path, a bundle id, or a name
     /// looked up in the usual application folders.
     private func applicationURL(for locator: String) throws -> URL {
-        if locator.hasSuffix(".app") || locator.hasPrefix("/") {
-            let url = URL(fileURLWithPath: (locator as NSString).expandingTildeInPath)
+        if let url = Target(surface: .mac, locator: locator).bundleURL {
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw LoupeError.targetNotFound("no application bundle at \(url.path)")
             }

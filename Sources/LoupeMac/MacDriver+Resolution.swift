@@ -107,11 +107,16 @@ extension MacDriver {
         }
         if matches.count > 1 {
             // Ambiguity is a correctness problem, not a warning: acting on the wrong
-            // app is indistinguishable from acting on nothing.
-            let names = matches.compactMap { $0.localizedName }.joined(separator: ", ")
+            // app is indistinguishable from acting on nothing. Copies of one app
+            // share name and bundle id, so what tells them apart is listed.
+            let listed = matches.map { match in
+                let name = match.localizedName ?? match.bundleIdentifier ?? "?"
+                return "\(name) (pid:\(match.processIdentifier), \(match.bundleURL?.path ?? "no bundle"))"
+            }
             throw LoupeError.targetNotFound(
-                "'\(appLocator)' matches \(matches.count) running applications (\(names)) — use a "
-                    + "bundle id or pid:N to disambiguate")
+                "'\(appLocator)' matches \(matches.count) running applications: "
+                    + "\(listed.joined(separator: ", ")) — use a bundle id, a path or pid:N to "
+                    + "disambiguate")
         }
         runningApplication = application
         let element = AXUIElementCreateApplication(application.processIdentifier)

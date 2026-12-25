@@ -22,13 +22,14 @@ public enum Surface: String, Codable, Sendable, CaseIterable {
 /// mac:Safari#2                   that app's window at index 2
 /// mac:Safari@48211               that app's window by stable window id (also `#id=48211`)
 /// mac:pid:4711                   by process id
+/// mac:~/Build/Debug/MyApp.app    by path: the copy running from there, no other
 /// sim:booted                     the booted simulator
 /// sim:iPhone 17 Pro              by device name
 /// sim:6805ED2E-71F6-…            by udid
 /// ```
 public struct Target: Codable, Hashable, Sendable, CustomStringConvertible {
     public var surface: Surface
-    /// Everything after the scheme: a URL, app name/bundle id, udid, …
+    /// Everything after the scheme: a URL, app name/bundle id/path, udid, …
     public var locator: String
     /// Window index for `mac:` targets (`#2`), nil meaning "frontmost".
     public var windowIndex: Int?
@@ -112,6 +113,32 @@ public struct Target: Codable, Hashable, Sendable, CustomStringConvertible {
     public static func isTarget(_ raw: String) -> Bool {
         (try? parse(raw)) != nil
     }
+
+    // MARK: - Naming one copy of a Mac app
+
+    /// The process id of a `mac:pid:N` target.
+    public var processIdentifier: Int32? {
+        guard surface == .mac, locator.lowercased().hasPrefix("pid:") else { return nil }
+        return Int32(locator.dropFirst(4).trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The app bundle a `mac:` target names by path; nil when it names its app
+    /// some other way.
+    ///
+    /// `com.example.app` can be a bundle id and `MyApp.app` a bundle in the
+    /// current directory, so without a slash only a bundle that is there counts.
+    public var bundleURL: URL? {
+        guard surface == .mac else { return nil }
+        let path = (locator as NSString).expandingTildeInPath
+        let isBundle = path.hasSuffix(".app")
+            && (path.contains("/") || FileManager.default.fileExists(atPath: path))
+        guard path.hasPrefix("/") || isBundle else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// Whether this names one running copy of a Mac app, by path or process id.
+    /// Copies share their name and bundle id, so those can mean any of them.
+    public var namesOneCopy: Bool { processIdentifier != nil || bundleURL != nil }
 
     /// The `#…` / `@id` suffix of a `mac:` locator.
     private struct WindowSelector {
