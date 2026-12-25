@@ -216,9 +216,10 @@ mean a fresh page load, throwing away the state the script just navigated to.
   bundle id: in queries, `state` and `terminate()`, and in `launch()` and
   `activate()`, which bring that copy forward or fail if macOS brings another
   one forward instead. A bundle id given along with the path does not change
-  that. While only another copy is running, `activate()` refuses the options as
-  `launch()` does. Without options, macOS brings that other copy forward, and
-  the next step fails because the named one is not running.
+  that. While only another copy is running, `launch()` and `activate()` refuse,
+  with or without options: a second copy would share the first one's preferences
+  and data. The error names the running copy; quit it with `terminate()` on that
+  copy, or name that copy instead.
 - The keyed subscript also accepts a substring of the label, ranked below every
   exact match. SwiftUI merges a row's texts into one element, so exact-only
   matching fails on the single most common real case. The cost is that a very

@@ -55,15 +55,17 @@ extension MacDriver {
     /// with the options.
     ///
     /// Only a copy the locator names counts as running: the one at its path, or
-    /// any it matches by bundle id, name or pid. When all that is running is some
-    /// other copy, the options are refused just as ``launch(_:arguments:environment:)``
-    /// refuses them.
+    /// any it matches by bundle id, name or pid. A path is refused while only some
+    /// other copy runs, with or without options: starting the named one beside it
+    /// would have both share one set of preferences and data.
     public func activate(
         _ locator: String, arguments: [String], environment: [String: String]
     ) async throws -> ActionResult {
         let url = try applicationURL(for: locator)
         let matches = findApplication(matching: locator)
-        return try await open(url, arguments: arguments, environment: environment) { copy in
+        return try await open(
+            url, namedByPath: Self.isPath(locator), arguments: arguments, environment: environment
+        ) { copy in
             matches.contains(copy) || runs(copy, from: url)
         }
     }
@@ -83,19 +85,28 @@ extension MacDriver {
             return try await activate(locator, arguments: [], environment: [:])
         }
         let url = try applicationURL(for: locator)
-        return try await open(url, arguments: arguments, environment: environment) { _ in false }
+        return try await open(
+            url, namedByPath: Self.isPath(locator), arguments: arguments, environment: environment
+        ) { _ in false }
+    }
+
+    private static func isPath(_ locator: String) -> Bool {
+        Target(surface: .mac, locator: locator).bundleURL != nil
     }
 
     /// Opens the app at `url`, bringing forward a running copy that `mayReuse`
     /// accepts or starting a new process. Fails when the options reached neither,
-    /// or when macOS brings forward another copy although an accepted one runs.
+    /// when macOS brings forward another copy although an accepted one runs, or
+    /// when a path names a copy and only another one runs.
     private func open(
-        _ url: URL, arguments: [String], environment: [String: String],
+        _ url: URL, namedByPath: Bool, arguments: [String], environment: [String: String],
         mayReuse: (NSRunningApplication) -> Bool
     ) async throws -> ActionResult {
         let copies = runningCopies(of: url)
         let reusable = copies.filter(mayReuse)
         let others = copies.filter { !mayReuse($0) }
+        let namedCopyRuns = copies.contains { runs($0, from: url) }
+        if namedByPath, !namedCopyRuns, let other = others.first { throw onlyOtherCopyRuns(url, other) }
         let configuration = NSWorkspace.OpenConfiguration()
         let deliversOptions = !arguments.isEmpty || !environment.isEmpty
         let requested = Date()
@@ -123,9 +134,8 @@ extension MacDriver {
         let known = copies.first { $0.processIdentifier == pid }
         if let copy = known ?? NSRunningApplication(processIdentifier: pid), !mayReuse(copy),
             known != nil || (copy.launchDate ?? requested) < requested.addingTimeInterval(-1) {
+            if namedByPath, !namedCopyRuns, !runs(copy, from: url) { throw onlyOtherCopyRuns(url, copy) }
             if deliversOptions { throw optionsNotDelivered(url, running: copy) }
-            // With only another copy running, bringing that one forward still
-            // counts as success (undecided, see #90).
             if !reusable.isEmpty { throw otherCopyOpened(url, copy) }
         }
 
@@ -137,12 +147,11 @@ extension MacDriver {
             if windowCount > 0 { break }
             try await Task.sleep(nanoseconds: 250_000_000)
         }
-        // Point the driver at what we just launched when it is what was asked for,
-        // clearing the deferred failure from prepare() so the caller can go
-        // straight on to describe or capture in the same session.
-        if runningApplication == nil || runningApplication?.isTerminated == true {
-            try? await reresolve()
-        }
+        // Always look the app and its window up again. prepare() may already
+        // have found this process with no window, and that stored failure must
+        // not outlive the open that was meant to give it one. A remaining
+        // failure is stored by reresolve() and describes the app as it is now.
+        try? await reresolve()
         return ActionResult(
             message: "launched \(url.lastPathComponent) as pid \(pid) without activating it; "
                 + "\(windowCount) window(s) available",
@@ -188,6 +197,15 @@ extension MacDriver {
         return LoupeError.unsupported(
             "launchEnvironment/launchArguments were set, but \(name) is "
                 + "already running and would not see them. Quit it first, or drop them.")
+    }
+
+    private func onlyOtherCopyRuns(_ url: URL, _ copy: NSRunningApplication) -> LoupeError {
+        let pid = copy.processIdentifier
+        let path = copy.bundleURL.map { ", \($0.path)" } ?? ""
+        return LoupeError.unsupported(
+            "\(url.path) is not running, but another copy of the same app is (pid \(pid)\(path)). "
+                + "Both would share their preferences and data, so the named copy was not started. Quit "
+                + "the running one first, with terminate() on mac:pid:\(pid), or name that copy instead.")
     }
 
     private func otherCopyOpened(_ url: URL, _ copy: NSRunningApplication) -> LoupeError {

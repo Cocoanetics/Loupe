@@ -4,6 +4,15 @@ import Foundation
 import LoupeCore
 
 extension MacDriver {
+    /// Resolution seams: Accessibility trust and the windows of an application,
+    /// so a test can play out an app that is running without a window without a
+    /// real UI or a grant. `LaunchOperations.windowCount` only decides how long
+    /// `open` waits; it does not feed ``resolveWindow()``.
+    struct ResolutionOperations {
+        var isTrusted: @MainActor () -> Bool = { AXIsProcessTrusted() }
+        var windows: @MainActor (AXUIElement) -> [AXUIElement] = { AXAPI.windows($0) }
+    }
+
     // MARK: - Element resolution
 
     /// Map a caller's handle to a live element.
@@ -87,7 +96,7 @@ extension MacDriver {
     /// driver exists to avoid — so the remedy is spelled out in the error
     /// instead.
     func ensureTrusted() throws {
-        guard AXIsProcessTrusted() else {
+        guard resolutionOperations.isTrusted() else {
             let binary = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "the binary"
             throw LoupeError.permissionDenied(
                 "accessibility access is not granted, so no UI tree can be read and no action "

@@ -48,6 +48,7 @@ public final class MacDriver: AppLaunchingDriver {
     var runningApplication: NSRunningApplication?
     var applicationElement: AXUIElement?
     var launchOperations = LaunchOperations()
+    var resolutionOperations = ResolutionOperations()
 
     /// Whether the Chromium wake-up has already been tried for this driver, so a
     /// genuinely empty window costs the extra wait only once.
@@ -155,10 +156,25 @@ public final class MacDriver: AppLaunchingDriver {
     }
 
     /// Re-resolve after something changed the world, e.g. a launch.
+    ///
+    /// The previous window and node handles are dropped first, so a window that
+    /// has since appeared is found and one that has gone is not kept. Native
+    /// tokens stay: each still names the one object it was issued for. A failure
+    /// is stored the same way ``prepare()`` stores it, and describes the app as
+    /// it is now.
     func reresolve() async throws {
         resolutionFailure = nil
-        try resolveApplication()
-        try resolveWindow()
+        windowElement = nil
+        nodeIndex.removeAll()
+        do {
+            try resolveApplication()
+            enableManualAccessibility()
+            try resolveWindow()
+        } catch {
+            windowElement = nil
+            resolutionFailure = error
+            throw error
+        }
     }
 
     /// Nothing is held open — no window server session, no simulator, no web
