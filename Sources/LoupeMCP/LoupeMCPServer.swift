@@ -27,7 +27,7 @@ import SwiftMCP
 /// silently unregister every tool moved out. What is left here is one small helper and the tools'
 /// own documentation — and that documentation is load-bearing, since a tool an
 /// agent is not told about is a tool it does not use.
-@MCPServer(name: "loupe", version: "0.1.0")
+@MCPServer(name: "loupe", version: "0.2.0")
 // swiftlint:disable:next type_body_length
 public actor LoupeMCPServer {
 

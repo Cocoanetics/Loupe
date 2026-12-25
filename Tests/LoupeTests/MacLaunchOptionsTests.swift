@@ -36,8 +36,8 @@ import Testing
 
     @Test func activateRefusesWhenOnlyAnotherCopyRuns() async throws {
         let apps = try FakeLaunchServices()
-        apps.run(apps.release)
-        await expectRefusal(naming: apps.release) {
+        let other = apps.run(apps.release)
+        await expectOtherCopyRefusal(pid: other, at: apps.release) {
             try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
         }
         #expect(apps.opened.isEmpty, "a refusal must not touch the other copy or start this one")
@@ -78,8 +78,8 @@ import Testing
     @Test func activateRefusesDistinctCaseSensitiveCopy() async throws {
         let apps = try FakeLaunchServices()
         let otherCase = try apps.makeDistinctCaseSensitiveCopy(of: apps.debug, relativePath: "debug/Fixture.app")
-        apps.run(otherCase)
-        await expectRefusal(naming: otherCase) {
+        let other = apps.run(otherCase)
+        await expectOtherCopyRefusal(pid: other, at: otherCase) {
             try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
         }
         #expect(apps.opened.isEmpty, "a refusal must not touch the other copy or start this one")
@@ -127,8 +127,8 @@ import Testing
         let values = try apps.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
         if values.volumeSupportsCaseSensitiveNames == true {
             try apps.createBundle(at: otherCase)
-            apps.run(otherCase)
-            await expectRefusal(naming: otherCase) {
+            let other = apps.run(otherCase)
+            await expectOtherCopyRefusal(pid: other, at: otherCase) {
                 try await apps.driver.activate(apps.debug.path, arguments: [], environment: options)
             }
             #expect(apps.opened.isEmpty)
@@ -161,12 +161,30 @@ import Testing
         #expect(apps.started == [.init(url: apps.debug, arguments: ["-fixture"], environment: options)])
     }
 
-    @Test(arguments: [false, true])
-    func launchRefusesEveryRunningCopy(_ namedCopyRuns: Bool) async throws {
+    @Test func launchRefusesOptionsForTheRunningNamedCopy() async throws {
         let apps = try FakeLaunchServices()
-        apps.run(namedCopyRuns ? apps.debug : apps.release)
-        await expectRefusal(naming: namedCopyRuns ? nil : apps.release) {
+        apps.run(apps.debug)
+        await expectRefusal(naming: nil) {
             try await apps.driver.launch(apps.debug.path, arguments: [], environment: options)
+        }
+        #expect(apps.opened.isEmpty)
+    }
+
+    @Test func launchWithOptionsRefusesWhenOnlyAnotherCopyRuns() async throws {
+        let apps = try FakeLaunchServices()
+        let other = apps.run(apps.release)
+        await expectOtherCopyRefusal(pid: other, at: apps.release) {
+            try await apps.driver.launch(apps.debug.path, arguments: [], environment: options)
+        }
+        #expect(apps.opened.isEmpty)
+    }
+
+    /// A bundle id names either copy, so it is the options that are refused.
+    @Test func launchByBundleIDRefusesOptionsForACopyRunningElsewhere() async throws {
+        let apps = try FakeLaunchServices()
+        apps.run(apps.release)
+        await expectRefusal(naming: apps.release) {
+            try await apps.driver.launch(apps.bundleID, arguments: [], environment: options)
         }
         #expect(apps.opened.isEmpty)
     }
@@ -197,14 +215,20 @@ import Testing
         }
     }
 
-    /// Undecided in #90, so this only records what happens until then.
+    /// Starting the named copy beside the other would have both share their data.
     @Test(arguments: ["launch", "activate"])
-    func withoutOptionsOnlyAnotherCopyRunningStillSucceeds(_ verb: String) async throws {
+    func withoutOptionsOnlyAnotherCopyRunningIsRefused(_ verb: String) async throws {
         let apps = try FakeLaunchServices()
         let other = apps.run(apps.release)
-        let result = try await start(verb, apps)
-        #expect(result.payload == "\(other)")
-        #expect(apps.started.isEmpty)
+        await expectOtherCopyRefusal(pid: other, at: apps.release) { try await start(verb, apps) }
+        #expect(apps.opened.isEmpty, "a refusal must not touch the other copy or start this one")
+    }
+
+    @Test(arguments: ["launch", "activate"])
+    func withNoCopyRunningTheNamedOneStarts(_ verb: String) async throws {
+        let apps = try FakeLaunchServices()
+        _ = try await start(verb, apps)
+        #expect(apps.started.map(\.url) == [apps.debug])
     }
 
     /// Starts the debug copy by path, with no options to deliver.
@@ -213,6 +237,24 @@ import Testing
             return try await apps.driver.activate(apps.debug.path, arguments: [], environment: [:])
         }
         return try await apps.driver.launch(apps.debug.path)
+    }
+
+    /// Expects the error for a path whose copy is not running while another is.
+    /// Dropping the options would not help, so it must not suggest that.
+    private func expectOtherCopyRefusal(
+        pid: pid_t, at other: URL, sourceLocation: SourceLocation = #_sourceLocation,
+        _ body: () async throws -> ActionResult
+    ) async {
+        do {
+            let result = try await body()
+            Issue.record("expected a refusal, got '\(result.message)'", sourceLocation: sourceLocation)
+        } catch LoupeError.unsupported(let message) {
+            #expect(message.contains("(pid \(pid), \(other.path))"), sourceLocation: sourceLocation)
+            #expect(message.contains("terminate() on mac:pid:\(pid)"), sourceLocation: sourceLocation)
+            #expect(!message.contains("launchEnvironment"), sourceLocation: sourceLocation)
+        } catch {
+            Issue.record("expected an unsupported error, got \(error)", sourceLocation: sourceLocation)
+        }
     }
 
     /// Expects the `unsupported` error, naming the path of `other` when it is a

@@ -84,7 +84,7 @@ extension MacDriver {
         guard let applicationElement, let application = runningApplication else {
             throw LoupeError.targetNotFound(appLocator)
         }
-        let windows = AXAPI.windows(applicationElement)
+        let windows = resolutionOperations.windows(applicationElement)
         let name = application.localizedName ?? appLocator
         guard !windows.isEmpty else {
             throw Self.noWindowsError(for: application, named: name)

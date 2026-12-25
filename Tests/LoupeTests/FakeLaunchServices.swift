@@ -109,6 +109,10 @@ final class RunningCopy: NSRunningApplication, @unchecked Sendable {
     private let bundleID: String
     private let policy: NSApplication.ActivationPolicy
     private var hasQuit = false
+    /// Mutable so a lifecycle test can tell a freshly resolved error from one
+    /// stored at prepare().
+    var name = "Fixture"
+    var refusesQuit = false
 
     init(pid: pid_t, url: URL, bundleID: String, policy: NSApplication.ActivationPolicy) {
         self.pid = pid
@@ -121,11 +125,12 @@ final class RunningCopy: NSRunningApplication, @unchecked Sendable {
     override var processIdentifier: pid_t { pid }
     override var bundleIdentifier: String? { bundleID }
     override var bundleURL: URL? { url }
-    override var localizedName: String? { "Fixture" }
+    override var localizedName: String? { name }
     override var isActive: Bool { false }
     override var isTerminated: Bool { hasQuit }
     override var activationPolicy: NSApplication.ActivationPolicy { policy }
     override func terminate() -> Bool {
+        guard !refusesQuit else { return false }
         hasQuit = true
         return true
     }

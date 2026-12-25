@@ -81,7 +81,7 @@ final class LoupeBoundedServer: MCPServer, Sendable {
     init(_ inner: LoupeMCPServer) { self.inner = inner }
 
     var serverName: String { "loupe" }
-    var serverVersion: String { "0.1.0" }
+    var serverVersion: String { LoupeVersion.current }
     var serverDescription: String? { nil }
 
     func handleMessage(_ message: JSONRPCMessage) async -> JSONRPCMessage? {
