@@ -119,6 +119,7 @@ One syntax across all three surfaces:
 | `mac:Safari` | an app's frontmost window, by name |
 | `mac:com.apple.Safari` | …or by bundle id |
 | `mac:pid:4711` | …or by process id |
+| `mac:~/Build/Debug/MyApp.app` | …or by path: the copy running from there, even while another copy with the same bundle id runs |
 | `mac:Safari#2` | that app's window at index 2 |
 | `mac:MyApp#main` | …or the window whose title or identifier contains this |
 | `sim:booted` | the booted simulator |
