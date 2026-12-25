@@ -17,10 +17,8 @@ extension MacDriver {
                 return try await setValue(node, to: value)
             case .click, .doubleTap, .longPress, .cursorDoubleClick:
                 return try performPointerAction(action)
-            case .type(let text):
-                return try await type(text)
-            case .typeInto(let node, let text, let nativeIdentity):
-                return try await type(text, into: node, nativeIdentity: nativeIdentity)
+            case .type, .typeInto, .focus, .confirm:
+                return try await performTextEntry(action)
             case .key(let combination):
                 return try key(combination)
             case .scrollTo(let needle):
@@ -209,88 +207,6 @@ extension MacDriver {
             steps += 1
         }
         return nil
-    }
-
-    /// Longest to wait for a field to reflect a write. Short, because this is
-    /// only ever a UI framework committing state, not real work.
-    private static let valueSettleTimeout: TimeInterval = 1.5
-
-    /// The field's value once it has stopped being the old one.
-    ///
-    /// Returns as soon as it sees the value that was asked for, so the common
-    /// case costs one extra read; otherwise as soon as it sees *any* change, so a
-    /// reformatting field is not mistaken for a rejecting one; and gives up at
-    /// the timeout, which is what a genuinely rejected write looks like.
-    private func settledValue(
-        of element: AXUIElement, changedFrom before: String, wanted: String
-    ) async throws -> String {
-        let deadline = Date().addingTimeInterval(Self.valueSettleTimeout)
-        var latest = AXAPI.scalarDescription(element, kAXValueAttribute) ?? ""
-        while latest != wanted, latest == before, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-            latest = AXAPI.scalarDescription(element, kAXValueAttribute) ?? ""
-        }
-        return latest
-    }
-
-    // MARK: - Set value
-
-    private func setValue(_ needle: String, to value: String) async throws -> ActionResult {
-        let (id, element) = try await resolveElement(needle)
-        let name = label(of: element, fallback: id)
-
-        guard AXAPI.isSettable(element, kAXValueAttribute) else {
-            throw LoupeError.unsupported(
-                "\(name) does not allow its AXValue to be set. Try press for a control, or focus the "
-                    + "element and use type for a field that only accepts keystrokes.")
-        }
-        // What it read before, so the check can look for a *change* rather than
-        // for an exact match.
-        let before = AXAPI.scalarDescription(element, kAXValueAttribute) ?? ""
-
-        let error = AXAPI.set(element, kAXValueAttribute, value as CFTypeRef)
-        guard error == .success else {
-            throw LoupeError.failed("setting AXValue on \(name) failed: \(AXAPI.describe(error))")
-        }
-
-        // Read back: SetValue is the one action that can be verified for free, and
-        // a silently rejected write is exactly the lie this package exists to
-        // catch. Two things make the naive form of that check lie in the other
-        // direction, and both were caught driving a real Electron app.
-        //
-        // It has to be polled. A React or SwiftUI field commits its state a beat
-        // after the write, so an immediate read still returns the old text —
-        // reporting failure for a write that had plainly landed.
-        //
-        // And it has to test for movement, not equality. Plenty of fields
-        // legitimately store something other than what was written: trimmed
-        // whitespace, a reformatted number, a masked secret, an abbreviated path.
-        // What indicates a rejected write is the value not moving at all.
-        let readBack = try await settledValue(of: element, changedFrom: before, wanted: value)
-        guard readBack != before || value == before else {
-            throw LoupeError.failed(
-                "AXValue on \(name) was accepted but the element still reads "
-                    + "'\(Self.truncate(before))' — the app rejected the value. This is what a "
-                    + "secure text field does: macOS will not let accessibility set one, so type "
-                    + "into it instead. Capture the window to see what it shows.")
-        }
-        // Deliberately not "verified": a read-back proves the field *displays* the
-        // value, which is a weaker claim than it sounds. An app can update the
-        // control, run its formatter over what was written, and still never
-        // commit it to its model — Billings Pro does exactly that, and reported
-        // every signal a cheap check could look at as success while discarding
-        // the write. Saying "verified" there cost a wrong payment. What the
-        // caller has to do instead is confirm from whatever the app produces
-        // next, and only the caller knows what that is.
-        return ActionResult(
-            message: readBack == value
-                ? "set value of \(name); the field now reads '\(Self.truncate(value))'. "
-                    + "That is the field, not proof the app committed it — confirm from what the "
-                    + "app does next if it matters."
-                : "set value of \(name); the field now reads '\(Self.truncate(readBack))' — the "
-                    + "app reformatted what was written. Reformatting means its formatter ran, "
-                    + "not that the value was committed.",
-            payload: id)
     }
 
     // MARK: - Keyboard

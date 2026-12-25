@@ -34,7 +34,8 @@ extension SimDriver {
                 }
                 return result
 
-            case .typeInto, .showMenu, .cursorRightClick, .cursorDoubleClick, .evaluate:
+            case .typeInto, .showMenu, .cursorRightClick, .cursorDoubleClick, .focus, .confirm,
+                .evaluate:
                 throw Self.refusal(action)
         }
     }
@@ -52,6 +53,10 @@ extension SimDriver {
                 return .unsupported(
                     "\(action.step) — a real double click is a macOS pointer action. On a simulator, "
                         + "double tap the element instead: doubletap:<element>.")
+            case .focus, .confirm:
+                return .unsupported(
+                    "\(action.step) — AXFocused and AXConfirm are macOS accessibility. On iOS a field "
+                        + "takes focus when tapped (press:<element>), and key:return sends it Return.")
             default:
                 return .unsupported(
                     "evaluate runs JavaScript and only means something on a `web:` target. On a "

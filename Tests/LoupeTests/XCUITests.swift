@@ -184,6 +184,7 @@ struct DivergenceTests {
         #expect(all.contains("launchEnvironment"))
         #expect(all.contains("orFailure"))
         #expect(all.contains("cursorDoubleClick()"))
+        #expect(all.contains("AXFocused"))
     }
 }
 

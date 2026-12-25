@@ -223,16 +223,21 @@ public actor LoupeMCPServer {
     /// the XCUITest bridge.
     /// - Parameter target: What to act on.
     /// - Parameter steps: Ordered `kind:argument` steps, overriding individual action parameters when nonempty.
-    ///   Target a simulator element with `scroll:0,300@sidebar`.
+    ///   Target a simulator element with `scroll:0,300@sidebar`. On macOS `focus:<element>` gives a
+    ///   field keyboard focus with `AXFocused`, in the background — the way into a field with no
+    ///   `AXPress`, such as a SwiftUI SecureField — and `confirm:<element>` is its Return:
+    ///   `["focus:Password", "type:{{APP_PASSWORD}}", "confirm:Password"]`.
     /// - Parameter press: Element id, identifier or label to activate.
     /// - Parameter setValue: `<element>=<text>`, sets a value directly (full Unicode, no keystrokes). For a
     ///   secret, pass `<element>={{ENV_VAR_NAME}}` — the value is read from the environment on this machine, so
     ///   it never enters your context.
     ///   The result reports what the field reads afterwards. That is the field,
     ///   not proof the app committed the value — an app can update the control,
-    ///   reformat what you wrote, and still keep its own. When it matters, check
-    ///   what the app produced (a confirmation, a total that moved), and prefer
-    ///   letting the app fill a value over writing it yourself.
+    ///   reformat what you wrote, and still keep its own. SwiftUI keeps a write
+    ///   to a field that is not being edited out of its model entirely; `focus:`
+    ///   it and type instead. When it matters, check what the app produced (a
+    ///   confirmation, a button that enabled), and prefer letting the app fill a
+    ///   value over writing it yourself.
     /// - Parameter showMenu: Element id, identifier or label whose context menu to open (macOS),
     ///   with the `AXShowMenu` action — no pointer movement, works in the background. The
     ///   menu's items then resolve by name, so follow it with `press` in the same `steps`:

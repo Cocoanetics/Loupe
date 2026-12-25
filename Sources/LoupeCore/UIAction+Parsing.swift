@@ -19,14 +19,15 @@ extension UIAction {
         // what they do — address an element, inject input, act on the target,
         // wait — keeps every branch next to the syntax notes that explain it.
         if let action = try nodeStep(kind: kind, argument: argument, raw: raw) { return action }
+        if let action = fieldStep(kind: kind, argument: argument) { return action }
         if let action = try inputStep(kind: kind, argument: argument, raw: raw) { return action }
         if let action = try targetStep(kind: kind, argument: argument) { return action }
         if let action = try waitStep(kind: kind, argument: argument, raw: raw) { return action }
 
         throw LoupeError.failed(
             "unknown step kind '\(kind)' — use open, launch, set, press, doubletap, longpress, "
-                + "showmenu, click, cursorclick, cursorrightclick, cursordoubleclick, type, key, "
-                + "scroll, eval or wait")
+                + "showmenu, focus, confirm, click, cursorclick, cursorrightclick, cursordoubleclick, "
+                + "type, key, scroll, eval or wait")
     }
 
     /// Steps that name an element: `press:Login`, `set:Email=…`, `reveal:Footer`.
@@ -57,6 +58,17 @@ extension UIAction {
                             + "\(Int(maximumLongPressDuration)) seconds, e.g. longpress:Row@2")
                 }
                 return .longPress(node: node, duration: duration)
+            default: return nil
+        }
+    }
+
+    /// Steps for a field `press` cannot reach: `focus:Password` gives it keyboard
+    /// focus from the background, so a `type:` after it lands there, and
+    /// `confirm:Password` is its Return.
+    private static func fieldStep(kind: String, argument: String) -> UIAction? {
+        switch kind {
+            case "focus": return .focus(node: argument)
+            case "confirm": return .confirm(node: argument)
             default: return nil
         }
     }
@@ -226,6 +238,8 @@ extension UIAction {
             // The text form has no slot for the native token. Live-session
             // encoding carries it; this spelling addresses the latest describe.
             case .typeInto(let node, let text, _): return "typeinto:\(node)=\(text)"
+            case .focus(let node): return "focus:\(node)"
+            case .confirm(let node): return "confirm:\(node)"
             case .key(let key): return "key:\(key)"
             case .scroll(let dx, let dy, let node):
                 return "scroll:\(dx),\(dy)" + (node.map { "@\($0)" } ?? "")

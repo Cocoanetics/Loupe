@@ -230,6 +230,8 @@ struct ActionFlags: ParsableArguments {
             anything resembling "fill a form then submit it" it does. Kinds: \
             open, launch, set (field=value), press, doubletap (element, simulator), \
             longpress (element@seconds, simulator), showmenu (element, macOS), \
+            focus (element, macOS: AXFocused, for a field with no AXPress), \
+            confirm (element, macOS: AXConfirm, the field's Return), \
             click (x,y), cursorclick (x,y), cursorrightclick (x,y), \
             cursordoubleclick (x,y, macOS), type, key, scroll (dx,dy), eval, \
             wait (seconds).
