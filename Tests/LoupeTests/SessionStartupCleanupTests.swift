@@ -13,7 +13,6 @@ import Testing
         try child.run()
         defer {
             if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
             LiveSession.remove(name)
         }
         let saved = LiveSession.Descriptor(
@@ -46,10 +45,7 @@ import Testing
         child.arguments = ["-c", "\(trap)\nprintf ready > \"$1\"\nwhile :; do sleep 0.05; done",
                            "startup-fixture", ready.path, cleaned.path]
         try child.run()
-        defer {
-            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
-        }
+        defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
         let readyDeadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < readyDeadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -79,6 +75,28 @@ import Testing
         }
     }
 
+    /// `Process.waitUntilExit()` waits forever for a child that has ended, if another thread
+    /// started it and the waiting one once started a child at the same address. Opening one
+    /// session after another gets there within a few dozen children.
+    @Test func stoppingAChildAlwaysReturns() async throws {
+        for _ in 0..<100 {
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            child.arguments = ["30"]
+            try child.run()
+            defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+            do {
+                _ = try await Deadline.run(seconds: 20, "stopping the child") {
+                    try await LiveSession.waitForStartup(
+                        child, name: "startup-test-\(UUID().uuidString)",
+                        logURL: FileManager.default.temporaryDirectory, timeout: 0)
+                }
+                Issue.record("expected a startup timeout")
+            } catch LoupeError.timeout { }
+            #expect(!child.isRunning)
+        }
+    }
+
     @Test func startupNeitherAcceptsNorRemovesAnotherChildsDescriptor() async throws {
         let name = "startup-test-\(UUID().uuidString)"
         let child = Process()
@@ -87,7 +105,6 @@ import Testing
         try child.run()
         defer {
             if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
             LiveSession.remove(name)
         }
         try LiveSession.save(.init(

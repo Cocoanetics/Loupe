@@ -44,13 +44,21 @@ extension LiveSession {
         // child's own tools even when the opener was already cancelled.
         await Task.detached {
             if child.isRunning { child.terminate() }
-            let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-            while child.isRunning, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(25))
-            }
-            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
+            if await hasExited(child, within: 4) { return }
+            kill(child.processIdentifier, SIGKILL)
+            _ = await hasExited(child, within: 2)
         }.value
+    }
+
+    /// Polls, because `waitUntilExit()` is only safe on the thread that started the child.
+    /// A task may continue on another one, where it can wait forever for a child that has ended.
+    private static func hasExited(_ child: Process, within seconds: Double) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while child.isRunning {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return true
     }
 
     private static func startupDiagnostics(_ child: Process, logURL: URL) -> String {

@@ -13,20 +13,11 @@ enum Tree {
         node(of: try app.snapshot(), path: "e")
     }
 
-    static func windows(in node: [String: Any]) -> [[String: Any]] {
-        let children = (node["children"] as? [[String: Any]] ?? []).flatMap { windows(in: $0) }
-        return (node["rawRole"] as? String == "window" ? [node] : []) + children
-    }
-
-    static func bindingWindows(in node: [String: Any], identities: [String: String]) -> [String: Any] {
-        var result = node
-        if let path = node["id"] as? String, let identity = identities[path] {
-            result["nativeIdentity"] = identity
+    /// The live element at the place of a node.
+    static func element(at path: String, in app: XCUIApplication) -> XCUIElement {
+        path.split(separator: "/").dropFirst().compactMap { Int($0) }.reduce(app as XCUIElement) { parent, index in
+            parent.children(matching: .any).element(boundBy: index)
         }
-        if let children = node["children"] as? [[String: Any]] {
-            result["children"] = children.map { bindingWindows(in: $0, identities: identities) }
-        }
-        return result
     }
 
     /// - Parameter path: the element's position in the tree, used as its handle.
@@ -45,7 +36,7 @@ enum Tree {
             "frame": [
                 "x": frame.origin.x, "y": frame.origin.y,
                 "width": frame.size.width, "height": frame.size.height
-            ]
+            ] as [String: Double]
         ]
         if !snapshot.label.isEmpty { node["label"] = snapshot.label }
         if !snapshot.identifier.isEmpty { node["identifier"] = snapshot.identifier }

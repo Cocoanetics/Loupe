@@ -214,50 +214,6 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     }
 
     @MainActor
-    func testContainingWindowSelectionAndStaleness() throws {
-        let full = ["x": 0.0, "y": 0.0, "width": 402.0, "height": 874.0]
-        let small = ["x": 0.0, "y": 0.0, "width": 134.0, "height": 291.33]
-        func window(_ index: Int, _ frame: [String: Double], hittable: Bool = true) -> [String: Any] {
-            ["id": "window-\(index)", "frame": frame, "visibleBounds": frame, "isHittable": hittable]
-        }
-        let windows = (0..<13).map { window($0, full) } + [window(13, small)]
-        XCTAssertNil(AppSession.selectWindow(windows, windowID: nil))
-        for index in [0, 7, 13] {
-            let id = "window-\(index)"
-            let selected = try XCTUnwrap(AppSession.selectWindow(windows, windowID: id))
-            XCTAssertEqual(selected["id"] as? String, id)
-        }
-        XCTAssertNil(AppSession.selectWindow(windows, windowID: "window-14"))
-        XCTAssertNil(AppSession.selectWindow([window(0, full, hittable: false)], windowID: "window-0"))
-        let original: [String: Any] = ["status": "ready", "selectedWindowID": "window-7", "windows": windows]
-        var moved = original
-        var changed = windows
-        changed[7] = window(7, small)
-        moved["windows"] = changed
-        XCTAssertNotEqual(try AppSession.signature(original), try AppSession.signature(moved))
-        changed.remove(at: 7)
-        moved["windows"] = changed
-        XCTAssertNotEqual(try AppSession.signature(original), try AppSession.signature(moved))
-    }
-
-    @MainActor
-    func testDescribeWindowRemovalWithIndexReassignmentIsRejected() throws {
-        func window(_ label: String) -> [String: Any] {
-            ["id": "e/0", "rawRole": "window", "frame": ["x": 0, "y": 0, "width": 402, "height": 874],
-             "children": [["id": "e/0/0", "rawRole": "button", "label": label]]]
-        }
-        let banner = window("Notification")
-        let fingerprint = try AppSession.signature(banner)
-        XCTAssertNoThrow(try AppSession.validateWindowSnapshot([banner], index: 0, fingerprint: fingerprint))
-        // Removal reassigns the banner's index and path to a full-screen window.
-        XCTAssertThrowsError(try AppSession.validateWindowSnapshot(
-            [window("Home")], index: 0, fingerprint: fingerprint))
-        XCTAssertThrowsError(try AppSession.validateWindowSnapshot([], index: 0, fingerprint: fingerprint))
-        let bound = Tree.bindingWindows(in: banner, identities: ["e/0": "snapshot-token"])
-        XCTAssertEqual(bound["nativeIdentity"] as? String, "snapshot-token")
-    }
-
-    @MainActor
     func testGeometryRejectsStaleSelection() throws {
         let session = AppSession(token: "test")
         _ = session.handle(request("/select", ["bundleID": "com.apple.springboard"]))
@@ -304,6 +260,39 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
         metadata.lifetime = .keepAlways
         add(metadata)
         try addTask(app, session: session)
+    }
+
+    /// A window with a running clock in it never stays the same between describing and touching.
+    /// What counts is whether the element is still there.
+    @MainActor
+    func testTouchGetsThroughWhileTheWindowChanges() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        app.launch()
+        defer { app.terminate() }
+        let session = AppSession(token: "test")
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        let button = try describe(app.buttons["add-task"], session: session)
+        let filter = app.buttons["Done"]
+        filter.tap()
+        XCTAssertTrue(filter.isSelected, "the window has to show something else now")
+        try touch(button, kind: "tap", session: session)
+        XCTAssertTrue(app.textFields["new-title"].waitForExistence(timeout: 5))
+    }
+
+    /// The keyboard has a window of its own, over the whole display. In its middle is the app.
+    @MainActor
+    func testKeyOfTheKeyboardIsTapped() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        app.launch()
+        defer { app.terminate() }
+        let session = AppSession(token: "test")
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        try deliver(app.buttons["add-task"], kind: "tap", session: session)
+        try deliver(app.textFields["new-title"], kind: "tap", session: session)
+        let key = app.keys.matching(NSPredicate(format: "label ==[c] 'k'")).firstMatch
+        try XCTSkipUnless(key.waitForExistence(timeout: 5), "needs the keyboard on the screen")
+        try deliver(key, kind: "tap", session: session)
+        XCTAssertEqual((app.textFields["new-title"].value as? String)?.lowercased(), "k")
     }
 
     /// Legacy passive consumer of an externally arranged TaskDemo beside Settings.
@@ -357,14 +346,38 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
 
     @MainActor
     private func deliver(_ element: XCUIElement, kind: String, session: AppSession, text: String = "") throws {
+        try touch(try describe(element, session: session), kind: kind, session: session, text: text)
+    }
+
+    /// The element as the host refers to it once it has described the app.
+    @MainActor
+    private func describe(_ element: XCUIElement, session: AppSession) throws -> [String: Any] {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
-        let frame = element.frame
-        let geometry = session.handle(request("/geometry"))
-        XCTAssertEqual(geometry.status, 200)
+        let roots = try XCTUnwrap(session.handle(request("/describe")).body["roots"] as? [[String: Any]])
+        var described = try XCTUnwrap(roots.flatMap { DescribedTree.flattened($0) }.first {
+            $0["identifier"] as? String ?? "" == element.identifier && $0["label"] as? String ?? "" == element.label
+        })
+        described["children"] = nil
+        described["x"] = element.frame.midX
+        described["y"] = element.frame.midY
+        return described
+    }
+
+    @MainActor
+    private func touch(
+        _ described: [String: Any], kind: String, session: AppSession, text: String = ""
+    ) throws {
+        let x = try XCTUnwrap(described["x"] as? Double)
+        let y = try XCTUnwrap(described["y"] as? Double)
+        let elsewhere = described.merging(["y": y + 5000]) { $1 }
+        XCTAssertEqual(session.handle(request("/geometry", ["element": elsewhere])).status, 400,
+                       "the element is not at that point")
+        let geometry = session.handle(request("/geometry", ["element": described]))
+        XCTAssertEqual(geometry.status, 200, "\(geometry.body)")
         let token = try XCTUnwrap(geometry.body["token"] as? String)
         // Missing/old coordinate contracts must fail before a touch is delivered.
-        XCTAssertEqual(session.handle(request("/act", ["kind": kind, "x": frame.midX, "y": frame.midY])).status, 400)
-        let reply = session.handle(request("/act", ["kind": kind, "x": frame.midX, "y": frame.midY,
+        XCTAssertEqual(session.handle(request("/act", ["kind": kind, "x": x, "y": y])).status, 400)
+        let reply = session.handle(request("/act", ["kind": kind, "x": x, "y": y,
                                                     "coordinateSpace": "screenPoints", "geometryToken": token,
                                                     "text": text]))
         XCTAssertEqual(reply.status, 200, "\(reply.body)")
@@ -848,7 +861,7 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-snapshot-window-20261224-2"
+    static let revision = "loupe-element-row-20261225-2"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -865,44 +878,12 @@ private final class AppSession {
 
     private var app: XCUIApplication?
     private var bundleID: String?
-    private var geometryTokens: [String: (signature: String, issued: Date, windowID: String?, selection: String?)] = [:]
-
-    private struct WindowSelection {
-        let bundleID: String?
-        let index: Int
-        let fingerprint: String
+    private struct IssuedGeometry {
+        let signature: String
+        let issued = Date()
+        let element: DescribedElement?
     }
-    private var windowSelections: [String: WindowSelection] = [:]
-
-    private func describe() throws -> [String: Any] {
-        let root = try Tree.node(of: current())
-        windowSelections.removeAll()
-        var identities: [String: String] = [:]
-        for (index, window) in Tree.windows(in: root).enumerated() {
-            let token = UUID().uuidString
-            windowSelections[token] = WindowSelection(
-                bundleID: bundleID, index: index, fingerprint: try Self.signature(window))
-            identities[window["id"] as! String] = token
-        }
-        return Tree.bindingWindows(in: root, identities: identities)
-    }
-
-    static func validateWindowSnapshot(_ windows: [[String: Any]], index: Int, fingerprint: String) throws {
-        guard windows.indices.contains(index), try signature(windows[index]) == fingerprint else {
-            throw BridgeError("stale window selection; describe the element again and retry")
-        }
-    }
-
-    private func validateWindowSelection(_ token: String?, windowID: String?, app: XCUIApplication?,
-                                         bundleID: String?) throws {
-        guard let windowID else { return }
-        guard let token, let selection = windowSelections[token], selection.bundleID == bundleID,
-              windowID == "window-\(selection.index)", let app else {
-            throw BridgeError("missing or stale snapshot-bound window selection; describe again")
-        }
-        try Self.validateWindowSnapshot(Tree.windows(in: Tree.node(of: app)),
-                                        index: selection.index, fingerprint: selection.fingerprint)
-    }
+    private var geometryTokens: [String: IssuedGeometry] = [:]
 
     func handle(_ request: Request) -> (status: Int, body: [String: Any]) {
         guard !token.isEmpty, request.header("x-loupe-token") == token else {
@@ -927,14 +908,15 @@ private final class AppSession {
                 case "/geometry":
                     let identifier = request.body["bundleID"] == nil ? bundleID : try request.string("bundleID")
                     let target = identifier.map { XCUIApplication(bundleIdentifier: $0) }
-                    let windowID = request.body["windowID"] == nil ? nil : try request.string("windowID")
-                    let selection = request.body["windowSelection"] as? String
-                    try validateWindowSelection(selection, windowID: windowID, app: target, bundleID: identifier)
-                    var result = geometry(app: target, bundleID: identifier, windowID: windowID)
+                    let element = DescribedElement(request.body["element"])
+                    guard element != nil || request.body["element"] == nil else {
+                        throw BridgeError("an element needs an id and a point")
+                    }
+                    var result = try geometry(app: target, bundleID: identifier, element: element)
                     let signature = try Self.signature(result)
                     let token = UUID().uuidString
                     geometryTokens = geometryTokens.filter { Date().timeIntervalSince($0.value.issued) < 10 }
-                    geometryTokens[token] = (signature, Date(), windowID, selection)
+                    geometryTokens[token] = IssuedGeometry(signature: signature, element: element)
                     result["signature"] = signature
                     result["token"] = token
                     return (200, result)
@@ -958,7 +940,7 @@ private final class AppSession {
                     XCUIDevice.shared.press(.home)
                     return (200, ["ok": true])
                 case "/describe":
-                    return (200, ["roots": [try describe()]])
+                    return (200, ["roots": [try Tree.node(of: try current())]])
                 case "/act":
                     return (200, try act(request))
                 default:
@@ -1027,7 +1009,10 @@ private final class AppSession {
     }
 
     /// UIScreen supplies display metrics only. Never consult the runner's scene orientation.
-    private func geometry(app: XCUIApplication?, bundleID: String?, windowID: String? = nil) -> [String: Any] {
+    /// For an element, the one window that counts is its own.
+    private func geometry(
+        app: XCUIApplication?, bundleID: String?, element: DescribedElement? = nil
+    ) throws -> [String: Any] {
         let screen = UIScreen.main
         let pixels = Self.screenshotPixelSize(XCUIScreen.main.screenshot().image)
         let extent = CGRect(origin: .zero, size: pixels)
@@ -1042,26 +1027,20 @@ private final class AppSession {
         let state = app?.state
         var candidates: [[String: Any]] = []
         if state == .runningForeground, let app {
-            for (index, window) in app.windows.allElementsBoundByIndex.enumerated() {
-                let frame = window.frame
-                let visible = frame.intersection(display)
-                let hittable = Self.valid(frame) && Self.valid(visible) && window.isHittable
-                candidates.append([
-                    "id": "window-\(index)", "identifier": window.identifier,
-                    "frame": Self.rectangle(Self.valid(frame) ? frame : .zero),
-                    "visibleBounds": hittable ? Self.rectangle(visible) as Any : NSNull(),
-                    "isHittable": hittable
-                ])
+            if let element, let window = try self.window(holding: element, in: app, display: display) {
+                candidates = [window]
+            } else {
+                candidates = app.windows.allElementsBoundByIndex.enumerated().map { index, window in
+                    Self.candidate(index, window.identifier, window.frame, display: display) { window.isHittable }
+                }
             }
         }
         let visible = candidates.filter { $0["isHittable"] as? Bool == true }
-        let selection = Self.selectWindow(candidates, windowID: windowID)
         let status: String
         if app == nil || state == .notRunning || state == .unknown { status = "missing" }
         else if state != .runningForeground { status = "background" }
         else if !verified { status = "invalid-display" }
-        else if windowID != nil, selection == nil { status = "no-visible-window" }
-        else if visible.count > 1, selection == nil { status = "ambiguous" }
+        else if visible.count > 1, !Self.sameBounds(visible) { status = "ambiguous" }
         else if visible.isEmpty { status = "no-visible-window" }
         else { status = "ready" }
         let frame = state == .runningForeground ? app?.frame : nil
@@ -1071,7 +1050,7 @@ private final class AppSession {
             "appFrame": frame.flatMap { Self.valid($0) ? Self.rectangle($0) : nil } as Any? ?? NSNull(),
             "interfaceOrientation": "unknown", "deviceOrientation": Self.orientationName(readOrientation()),
             "status": status, "windows": candidates,
-            "selectedWindowID": status == "ready" ? selection!["id"]! : NSNull(),
+            "selectedWindowID": status == "ready" ? visible[0]["id"]! : NSNull(),
             "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
             "backingScale": scale,
             "scaleVerification": ["verified": verified, "source": "UIScreen.nativeBounds+framebuffer",
@@ -1080,13 +1059,35 @@ private final class AppSession {
         ]
     }
 
-    /// Element ancestry provides an explicit window even when overlays have different bounds.
-    /// A missing or hidden requested window must never fall back to another candidate.
-    static func selectWindow(_ windows: [[String: Any]], windowID: String?) -> [String: Any]? {
-        let visible = windows.filter { $0["isHittable"] as? Bool == true }
-        if let windowID { return visible.first { $0["id"] as? String == windowID } }
-        guard visible.count == 1 || sameBounds(visible) else { return nil }
-        return visible.first
+    /// The window that holds the element right now, or nil when it is in none.
+    ///
+    /// All from one snapshot. Asking every window for its frame takes longer than a banner stays.
+    private func window(
+        holding element: DescribedElement, in app: XCUIApplication, display: CGRect
+    ) throws -> [String: Any]? {
+        let root = try Tree.node(of: app)
+        guard let path = element.currentPath(in: root) else {
+            throw BridgeError("stale element: it has moved or gone since it was described; describe again and retry")
+        }
+        guard let index = DescribedTree.windowIndex(containing: path, in: root) else { return nil }
+        let window = DescribedTree.windows(in: root)[index]
+        return Self.candidate(
+            index, window["identifier"] as? String ?? "", DescribedTree.frame(of: window), display: display
+        ) {
+            // XCUI tries the middle of a window. In a banner's or a keyboard's that is the app below.
+            app.windows.element(boundBy: index).isHittable || Tree.element(at: path, in: app).isHittable
+        }
+    }
+
+    /// One window of an observation. Only one that input can reach has visible bounds.
+    private static func candidate(
+        _ index: Int, _ identifier: String, _ frame: CGRect, display: CGRect, isHittable: () -> Bool
+    ) -> [String: Any] {
+        let visible = frame.intersection(display)
+        let hittable = valid(frame) && valid(visible) && isHittable()
+        return ["id": "window-\(index)", "identifier": identifier,
+                "frame": rectangle(valid(frame) ? frame : .zero),
+                "visibleBounds": hittable ? rectangle(visible) as Any : NSNull(), "isHittable": hittable]
     }
 
     /// XCUI can supply portrait CGImage storage plus a landscape UIImage orientation.
@@ -1123,8 +1124,7 @@ private final class AppSession {
               Date().timeIntervalSince(issued.issued) < 10 else {
             throw BridgeError("missing or expired screen-point geometry; read fresh geometry and retry")
         }
-        try validateWindowSelection(issued.selection, windowID: issued.windowID, app: app, bundleID: bundleID)
-        let live = geometry(app: app, bundleID: bundleID, windowID: issued.windowID)
+        let live = try geometry(app: app, bundleID: bundleID, element: issued.element)
         guard try Self.signature(live) == issued.signature, app?.state == .runningForeground,
               live["status"] as? String != "invalid-display" else {
             throw BridgeError("stale geometry during window transition; read fresh geometry and retry")

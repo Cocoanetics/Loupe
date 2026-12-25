@@ -7,6 +7,8 @@ import Testing
 final class GeometryFixture: Sendable {
     private let udid = UUID().uuidString
     let roots = Locked<[UINode]?>(nil)
+    /// What the app shows, as the runner describes it. It goes on to the next screen once it has been described.
+    let screens = Locked<[[String: Any]]>([])
     let frame = Locked(Frame(x: 420, y: 80, width: 400, height: 600))
     let visibleFrame = Locked<Frame?>(nil)
     let nodeFrame = Locked(Frame(x: 600, y: 360, width: 40, height: 40))
@@ -17,9 +19,10 @@ final class GeometryFixture: Sendable {
     let expireTokensOnDescribe = Locked(false)
     private let tokenGeneration = Locked(0)
     let geometryReads = Locked(0)
-    let requestedSelection = Locked<String?>(nil)
-    let rejectSelection = Locked(false)
-    let requestedWindow = Locked<String?>(nil)
+    /// The elements that geometry was asked for, and the window the runner finds them in.
+    let requestedElements = Locked<[[String: Any]]>([])
+    let elementWindow = Locked("window-0")
+    let elementIsStale = Locked(false)
     let requestedBundle = Locked<String?>(nil)
     let actions = Locked<[[String: Any]]>([])
     let paths = Locked<[String]>([])
@@ -44,30 +47,29 @@ final class GeometryFixture: Sendable {
 
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
         paths.value += [path]
-        if path == "/geometry", rejectSelection.value, body["windowSelection"] != nil {
-            return (400, try JSONSerialization.data(withJSONObject: ["error": "stale window selection"]))
-        }
         let result: [String: Any]
         let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
         let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
         if path == "/geometry" {
             geometryReads.value += 1
             requestedBundle.value = body["bundleID"] as? String
-            requestedWindow.value = body["windowID"] as? String
-            requestedSelection.value = body["windowSelection"] as? String
-            let selected = requestedWindow.value.flatMap { id in
-                windows(frame.value).first { $0["id"] as? String == id }
+            let element = body["element"] as? [String: Any]
+            if let element {
+                requestedElements.value += [element]
+                if let screen = screens.value.first { find(element, in: screen) }
             }
-            let explicit = selected != nil
+            if element != nil, elementIsStale.value {
+                return (400, try JSONSerialization.data(withJSONObject: ["error": "stale element"]))
+            }
             let ready = ["ready", "unverified", "zero-window", "keyboard"].contains(status.value)
-            let selectedID = selectionID(ready: ready)
+                || (element != nil && status.value == "ambiguous")
             let windowFrame = status.value == "zero-window" ? Frame(x: 420, y: 80, width: 0, height: 0) : frame.value
             result = [
                 "bundleID": "fixture.app", "appState": status.value == "background" ? 2 : 4,
                 "interfaceOrientation": "unknown", "deviceOrientation": "portrait",
-                "status": explicit || ready ? "ready" : status.value,
+                "status": ready ? "ready" : status.value,
                 "windows": windows(windowFrame),
-                "selectedWindowID": selectedID,
+                "selectedWindowID": ready ? (element == nil ? "window-0" : elementWindow.value) : NSNull(),
                 "displayFrame": Self.raw(Frame(x: 0, y: 0, width: 1024, height: 1366)),
                 "capturePixels": Self.raw(Frame(x: 0, y: 0, width: 1024 * scale.value, height: 1366 * scale.value)),
                 "backingScale": scale.value,
@@ -78,11 +80,7 @@ final class GeometryFixture: Sendable {
             ]
         } else if path == "/describe" {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
-            if let roots = roots.value {
-                result = ["roots": try JSONSerialization.jsonObject(with: JSONEncoder().encode(roots))]
-            } else {
-                result = ["roots": [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]]
-            }
+            result = ["roots": try describedRoots()]
         } else if path == "/health" {
             result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
                       "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]
@@ -94,15 +92,33 @@ final class GeometryFixture: Sendable {
                 try JSONSerialization.data(withJSONObject: result))
     }
 
-    private func selectionID(ready: Bool) -> Any {
-        if let requested = requestedWindow.value { return requested }
-        return ready ? "window-0" : NSNull()
+    private func describedRoots() throws -> Any {
+        if let screen = screens.value.first {
+            if screens.value.count > 1 { screens.value.removeFirst() }
+            return [screen]
+        }
+        if let roots = roots.value { return try JSONSerialization.jsonObject(with: JSONEncoder().encode(roots)) }
+        return [["id": "control", "role": "button", "frame": Self.raw(nodeFrame.value)]]
+    }
+
+    /// The runner's own code decides whether the element is still there, and in which window.
+    private func find(_ element: [String: Any], in screen: [String: Any]) {
+        let window = DescribedElement(element)?.currentPath(in: screen)
+            .flatMap { DescribedTree.windowIndex(containing: $0, in: screen) }
+        elementIsStale.value = window == nil
+        elementWindow.value = "window-\(window ?? 0)"
     }
 
     private func windows(_ frame: Frame) -> [[String: Any]] {
         func window(_ index: Int, _ frame: Frame) -> [String: Any] {
             ["id": "window-\(index)", "identifier": index == 0 ? "content" : "", "frame": Self.raw(frame),
              "visibleBounds": Self.raw(visibleFrame.value ?? frame), "isHittable": true]
+        }
+        if let screen = screens.value.first {
+            return DescribedTree.windows(in: screen).enumerated().map { index, described in
+                let frame = DescribedTree.frame(of: described)
+                return window(index, Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height))
+            }
         }
         switch status.value {
             case "missing": return []
