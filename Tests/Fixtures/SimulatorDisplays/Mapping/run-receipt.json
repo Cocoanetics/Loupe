@@ -1,0 +1,34 @@
+{
+  "baseline": "438cb2c406c8f7c7f215419236e317550917d00a",
+  "ownedSimulatorUDID": "76EE2A0F-732B-40DD-94F8-AE61A0BD7074",
+  "runtime": "iOS-27-2-iPhone19-4",
+  "toolchain": "Xcode 27.2 (27B52)",
+  "allocationTool": "inspect_ui capture sim:iPhone Duo",
+  "allocationOperation": "effc38a1-8841-402d-b303-a3e59e55b01f",
+  "captureOutcome": "failed",
+  "captureError": "booted but never produced a screenshot within 120s; simctl screenshot without --display exited 22: Cannot choose between 2 displays",
+  "evidencePath": null,
+  "posture": "initial; no hinge angle measurement",
+  "posturesNotObserved": [
+    "open",
+    "half-open",
+    "fold-away-and-back"
+  ],
+  "postureControlLimit": "simctl io help exposes enumerate/poll/recordVideo/screenshot/screenConfig; no hinge control. Historical external private HID aid was not accessed.",
+  "UIKitTargetObservations": null,
+  "XCUIObservations": null,
+  "targetWindowMembership": "unverified",
+  "visualVerification": false,
+  "explicitSimctlScreenshots": "Both numeric IDs succeeded; retained in managed Builds/Loupe-102-evidence. No inspect_ui evidencePath returned.",
+  "cleanup": "Owned device observed Shutdown after planned maintenance; no shared device modified.",
+  "buildAttempts": [
+    {
+      "operation": "25a8fffb-b057-40f3-ac5e-42475c41008c",
+      "outcome": "interrupted by maintenance; unknown after restart"
+    },
+    {
+      "operation": "984b98e8-d986-49fc-a382-4b7c67877343",
+      "outcome": "Swift.CancellationError error 1 after maintenance"
+    }
+  ]
+}

@@ -868,3 +868,133 @@ and UUIDs does **not** establish a UIKit screen or XCUI index mapping. No live
 input, annotation, or geometry-bridge correctness is claimed here. The ignored
 `proof` corpus could not be recovered; tests omitting it are incomplete validation
 of that corpus, independently of the recorded display regressions.
+
+## Selected-display identity gate (#102, partial evidence)
+
+Examined baseline: `origin/main` **438cb2c406c8f7c7f215419236e317550917d00a**,
+including merged #101 and the #97 implementation plan. This gate adds an
+executable resolver contract, synthetic regressions and opt-in audit diagnostics.
+It does **not** establish a successful production mapping, integrate the bridge
+endpoints, or complete the requested three-posture target observation matrix.
+
+### Live receipts and tool boundary
+
+`Tests/Fixtures/SimulatorDisplays/Mapping` contains new, unmodified devicectl
+JSON v5 and simctl enumeration from the inspect_ui-owned Duo
+`76EE2A0F-732B-40DD-94F8-AE61A0BD7074`. The recording used Xcode 27.2 (27B52),
+CoreDevice 651.32 and the iOS-27-2-iPhone19-4 runtime. The initial posture was
+not independently angle-measured; it must not be relabelled a measured 0° run.
+
+| Panel | displayId | uniqueId | active | native pixels | scale |
+| --- | --- | --- | --- | --- | --- |
+| Outer | 1 | AA025454-BDC2-4CC0-B918-6DDEFC486E6C | true | 1398 × 2034 | 3 |
+| Inner | 3 | F4EA0D02-14C8-438F-A7C2-5E76DFE0F5A8 | false | 2007 × 2853 | 3 |
+
+Both backlights were `activeOn`. The IDs/UUIDs agree across these two host
+schemas. Explicit simctl screenshots of both panels completed and were retained
+under the managed Builds folder; they prove no target membership. The previous
+#96 closed/open/half-open recordings remain historical host-selection evidence,
+not new UIKit/XCUI evidence for this gate.
+
+Initial inspect_ui operation `effc38a1-8841-402d-b303-a3e59e55b01f` allocated and
+booted that device but timed out after 120 seconds. Its omitted-display screenshot
+failed with exit 22: `Cannot choose between 2 displays`. It returned no
+`evidencePath`; **no visual verification is claimed**. A TaskDemo build request
+(`25a8fffb-b057-40f3-ac5e-42475c41008c`) was interrupted by planned maintenance
+and became unknown after restart. A second request
+(`984b98e8-d986-49fc-a382-4b7c67877343`) reused the owned device and subsequently
+returned `Swift.CancellationError error 1` after another maintenance interruption.
+No successful simulator build or target launch receipt was returned.
+
+The owned device was observed shut down after maintenance. No shared device was
+modified, and no bulk shutdown, private posture helper, daemon restart, project
+setting change or shell build was used. `simctl io` help supplies no hinge control;
+its screen power/geometry controls are not evidence of physical posture. The
+historical external private HID aid was not accessed. Open, half-open,
+fold-away-and-back, target UIKit screens/windows and native XCUI screens remain
+**unobserved in this run**. Inactive-panel target ownership is also unverified.
+
+### Supported API/schema constraints
+
+The host schema remains the strict devicectl v5 contract documented above.
+Review of the installed iOS 27.2 SDK's public `UIScreen.h`, `UIWindowScene.h`,
+`UISceneSession.h`, `UIApplication.h` and XCUIAutomation `XCUIScreen.h` found:
+
+| Link | Supported observation | Identity limit |
+| --- | --- | --- |
+| Host ID ↔ host UUID | devicectl displays and simctl Connected Screens | Host association only |
+| Target window → scene → UIKit screen | `window.windowScene`, `scene.windows`, `scene.screen` | Available inside the target process; no host display ID/UUID on UIScreen |
+| Target scene session | `UISceneSession.persistentIdentifier` | App session identity, not a physical display or window identity |
+| Target connected screens | Screens reached through `UIApplication.shared.connectedScenes` | Own process only; absence does not prove an inactive panel has no target scene |
+| XCUI screen enumeration | `XCUIScreen.screens`, `main`, screenshot provider | Active screens only; no public display ID/UUID or target-window-to-screen property |
+| XCUI target windows | `XCUIApplication.windows` and frames | No public scene/session/screen ownership key joining the host schema |
+
+Apple documents [scene.screen](https://developer.apple.com/documentation/uikit/uiwindowscene/screen)
+and [XCUIScreen](https://developer.apple.com/documentation/xcuiautomation/xcuiscreen).
+The headers expose metrics and coordinate spaces but no supported identity-bearing
+join completing **host ID/UUID → UIKit/XCUI screen → arbitrary target window**.
+The runner's UIKit scene belongs to the runner. ObjectIdentifier strings are
+process-local observations, can be reused after object destruction, and must
+never be treated as host identities. Foreground/key-window state, screenshot
+similarity, equal metrics and enumeration order do not repair the missing join.
+
+The opt-in TaskDemo probe revision 2 records its own session, scene/window/screen
+object observations, attachment revision, probe epoch, screen metrics and actual
+window membership. `hostDisplayIdentity` is deliberately null. It reaches screens
+through connected target scenes without using deprecated `UIScreen.screens`.
+`DisplayMappingAuditTests/testRecordTargetAndScreens` is a finite native audit in
+`Bridge/Tests/BridgeServer.swift`; it combines that target receipt with all public
+active XCUI screen observations and target window frames in a retained JSON
+attachment. It must run separately from `testServe`, once per externally prepared
+posture. Neither the probe nor that test authorizes production mapping. Their
+syntax was checked, but no successful Xcode compilation/execution was obtained.
+The configured MissionControl test partition is SwiftPM LoupeTests; selecting
+`DisplayMappingAuditTests` there cannot execute this Xcode-only test. The scoped
+attempt was cancelled with the run during maintenance; no native pass is claimed.
+
+### Resolver and #103 handoff
+
+`Sources/LoupeSim/SimDisplayMapping.swift` defines the executable internal contract:
+
+- Inputs: simulator UDID, selected host display (ID, UUID, active state and metrics),
+  target bundle, current generation, observation continuity and independent evidence.
+- Outputs: `verified(Ownership)`, `unverified(reason)`, `inactive`, or `unsupported(reason)`.
+  Ownership carries simulator, display ID/UUID, screen, target bundle, scene,
+  window and generation. Metrics cannot create ownership.
+- `resolvePublicAPIs()` returns unsupported for an active selected panel and inactive
+  for an inactive one. No supported live identity provider exists in this change.
+  `supportedIdentity` is a trusted-adapter seam for a future independently proven
+  API, exercised only with explicitly synthetic receipts here. Never deserialize
+  that case from a host request, echo host assertions into it, or promote a probe
+  receipt to it. An API name string alone is not evidence.
+- Generations comprise a fresh UUID epoch and monotonic revision. The owner must
+  serialize event invalidation with observation and delivery. Every observed
+  display, geometry, scene or window replacement increments the revision; returning
+  to identical values cannot revive a token. Restart, reconnection, observer gaps
+  or counter exhaustion replace the epoch. This is a contract, not an installed
+  event monitor.
+
+`devicectl device info displays --stream` documents current state on subscription
+and updates on change. It is a candidate host invalidation source, **not tested
+here for fold event completeness, ordering or away-and-back loss**. In the target,
+scene activation/deactivation/disconnection and
+`windowScene(_:didUpdateEffectiveGeometry:)` provide lifecycle/geometry observations;
+the SDK says the latter runs when a scene changes screens. They belong to that
+process and cannot establish continuous arbitrary-target ownership from the runner.
+Polling equal metrics twice cannot set `continuousObservation = true`. Without
+proven continuous ownership, old interactive contexts must remain unverified.
+
+#103 must bind and revalidate this result at geometry, describe and delivery,
+requiring unverified/unsupported multi-display geometry, describe, annotation,
+hit-testing and input to fail closed before coordinates or touches are produced.
+Explicit simctl screenshots, including inactive panels, remain available without
+starting the bridge. This change does not itself enforce the endpoint policy;
+#103 owns that integration and #104 owns capture/facade propagation. The missing
+live matrix remains a #102 evidence gap, rather than a claimed successful mapping.
+
+Synthetic `SimDisplayMappingTests` cover equal metrics with different ID/UUID,
+missing window membership, wrong target, observation-only evidence, inactive
+selection, missing continuity, fold-away-and-back, scene replacement and epoch
+reset. Synthetic positive receipts test the contract only. The ignored `proof`
+corpus has no retained copy (`mc corpora`); tests omitting it are incomplete corpus
+validation. Final package verification is reported in the PR and issue wrap-up.

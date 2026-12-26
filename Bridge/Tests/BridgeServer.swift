@@ -389,6 +389,41 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     }
 }
 
+/// Scoped identity audit. Run separately from testServe, once per prepared posture.
+/// Does not infer host identity from screenshot extent or query ordering.
+final class DisplayMappingAuditTests: XCTestCase {
+    @MainActor
+    func testRecordTargetAndScreens() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.cocoanetics.loupe.examples.taskdemo")
+        app.launchArguments = ["-loupe-audit"]
+        app.launch()
+        defer { app.terminate() }
+        let probe = app.otherElements["audit-scene"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 10))
+        let value = try XCTUnwrap(probe.value as? String)
+        let target = try JSONSerialization.jsonObject(with: Data(value.utf8))
+        // XCUIScreen has no public ID/UUID or target-window membership property.
+        let screens: [[String: Any]] = XCUIScreen.screens.map { screen in
+            let image = screen.screenshot().image
+            return ["processLocalObject": String(describing: ObjectIdentifier(screen)),
+                    "isMain": screen === XCUIScreen.main,
+                    "imageWidth": image.size.width, "imageHeight": image.size.height,
+                    "imageScale": image.scale, "hostDisplayIdentity": NSNull()]
+        }
+        let receipt: [String: Any] = [
+            "runtime": ProcessInfo.processInfo.operatingSystemVersionString,
+            "targetProbe": target, "xcuiActiveScreens": screens,
+            "targetWindowFrames": app.windows.allElementsBoundByIndex.map { NSStringFromCGRect($0.frame) },
+            "mappingStatus": "unsupported", "hostAssociationProven": false
+        ]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: receipt, options: .sortedKeys),
+                                       uniformTypeIdentifier: "public.json")
+        attachment.name = "display-mapping-observation"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
 /// Finite native audits; never select together with testServe. See Docs/simulator-audits.md.
 final class HeadlessIPadAuditTests: XCTestCase {
     /// Explicit fixture preparation after a fresh boot reports .unknown. This
