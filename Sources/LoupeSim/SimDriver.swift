@@ -38,6 +38,11 @@ public final class SimDriver: AppLaunchingDriver {
     /// an actor.
     let ready = Locked<Ready?>(nil)
 
+    let displaySelection: SimulatorDisplaySelection
+    let captureIO: SimulatorCaptureIO
+    // Only the capability is sticky. Active state is queried before each frame.
+    let needsDisplaySelection = Locked(false)
+
     /// The XCUITest bridge for this device, once started. Held for the driver's
     /// lifetime so a session pays the start-up cost at most once.
     let liveBridge = Locked<Bridge?>(nil)
@@ -57,10 +62,6 @@ public final class SimDriver: AppLaunchingDriver {
     /// A cold first boot of a new runtime really can take this long.
     private static let bootStateTimeout: Double = 180
 
-    /// Longest we then wait for the framebuffer to answer. `Booted` means
-    /// launchd is up, not that there is anything to photograph yet.
-    private static let responsiveTimeout: Double = 120
-
     /// Prefix of the sticky note warning that the status bar is live. Kept as a
     /// constant so ``setStatusBar(time:batteryLevel:wifiBars:cellularBars:)`` can
     /// retract it.
@@ -71,6 +72,15 @@ public final class SimDriver: AppLaunchingDriver {
     ///   name (case-insensitive, a booted match wins), or a udid.
     public init(deviceLocator: String = "booted") {
         self.deviceLocator = deviceLocator
+        self.displaySelection = .automatic
+        self.captureIO = .live
+    }
+
+    init(deviceLocator: String = "booted", displaySelection: SimulatorDisplaySelection = .automatic,
+         captureIO: SimulatorCaptureIO) {
+        self.deviceLocator = deviceLocator
+        self.displaySelection = displaySelection
+        self.captureIO = captureIO
     }
 
     public var targetDescription: String {
@@ -237,32 +247,9 @@ public final class SimDriver: AppLaunchingDriver {
                 + "`xcrun simctl erase \(udid)` if it is wedged.")
     }
 
-    /// Waits for the framebuffer, not for launchd.
-    ///
-    /// `Booted` is reported long before SpringBoard has drawn anything, and a
-    /// screenshot taken in that window either fails or returns a black frame. The
-    /// screenshot itself is therefore the readiness test — it is the exact
-    /// capability the caller is about to use, which beats any proxy signal.
-    private func waitUntilResponsive(_ device: SimulatorDevice) async throws {
-        let deadline = Date().addingTimeInterval(Self.responsiveTimeout)
-        var lastError = "unknown"
-        while Date() < deadline {
-            do {
-                _ = try await rawScreenshot(device)
-                return
-            } catch {
-                lastError = error.localizedDescription
-            }
-            try await Task.sleep(for: .seconds(1))
-        }
-        throw LoupeError.timeout(
-            "\(device.name) (\(device.udid)) booted but never produced a screenshot within "
-                + "\(Int(Self.responsiveTimeout))s. Last error: \(lastError)")
-    }
-
     // MARK: - Scale
 
-    private struct ScaleMeasurement {
+    struct ScaleMeasurement {
         var value: Double
         var verification: SimulatorGeometry.ScaleVerification
         var profilePixels: CGSize?
@@ -281,11 +268,17 @@ public final class SimDriver: AppLaunchingDriver {
     /// Only if the profile cannot be read at all do we fall back to the family
     /// convention — 3.0 for iPhone, 2.0 for iPad — and the capture says so in its
     /// notes.
-    private func resolveScale(for device: SimulatorDevice, notes: inout [String]) async throws
+    func resolveScale(for device: SimulatorDevice, notes: inout [String]) async throws
         -> ScaleMeasurement {
-        let image = try ImageOps.decode(try await rawScreenshot(device))
-        let pixelWidth = image.width
-        let pixelHeight = image.height
+        let frame = try await rawScreenshot(device)
+        let pixelWidth = Int(frame.pixelSize.width)
+        let pixelHeight = Int(frame.pixelSize.height)
+        if let display = frame.display {
+            return ScaleMeasurement(value: display.pointScale,
+                                    verification: .init(verified: true, source: "devicectl+framebuffer",
+                                                        reason: "selected display matches framebuffer"),
+                                    profilePixels: frame.pixelSize)
+        }
 
         let type: SimulatorDeviceType?
         if let identifier = device.deviceTypeIdentifier {

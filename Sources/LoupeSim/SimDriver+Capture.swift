@@ -22,10 +22,10 @@ extension SimDriver {
             notes.append("fullPage is web-only; captured the visible screen")
         }
 
-        var png: Data
+        let frame: SimulatorScreenshotFrame
         if options.settle {
             let result = try await settledScreenshot(ready.device, timeout: options.settleTimeout)
-            png = result.png
+            frame = result.frame
             if !result.settled {
                 notes.append(
                     String(
@@ -33,10 +33,23 @@ extension SimDriver {
                             + "in-flight animation", options.settleTimeout))
             }
         } else {
-            png = try await rawScreenshot(ready.device)
+            frame = try await rawScreenshot(ready.device)
         }
 
-        return try capturedScreenshot(png, options: options, ready: ready, notes: notes)
+        return try capturedScreenshot(frame, options: options, ready: ready, notes: notes)
+    }
+
+    /// Selected metrics travel with the final frame, including after a fold while settling.
+    func capturedScreenshot(_ frame: SimulatorScreenshotFrame, options: CaptureOptions, ready: Ready,
+                            notes: [String]) throws -> Capture {
+        var matched = ready
+        if let display = frame.display {
+            matched.scale = display.pointScale
+            matched.scaleVerification = .init(verified: true, source: "devicectl+framebuffer",
+                                               reason: "selected display matches framebuffer")
+            matched.profilePixels = frame.pixelSize
+        }
+        return try capturedScreenshot(frame.png, options: options, ready: matched, notes: notes)
     }
 
     /// Shared finalization keeps full-display capture/crop semantics testable without simctl.
@@ -79,55 +92,6 @@ extension SimDriver {
             target: targetDescription,
             notes: notes,
             crop: applied)
-    }
-
-    /// One screenshot, via a temp file.
-    ///
-    /// Two Xcode 26.4 landmines are handled here. First, `--` then a real path:
-    /// passing `-` for stdout is *broken* — simctl prints "Wrote screenshot to:"
-    /// and leaves a file literally named `-` in the current directory. Second,
-    /// simctl reports success on **stderr** and writes nothing at all to stdout, so
-    /// the exit status plus a non-empty file is the only trustworthy signal.
-    func rawScreenshot(_ device: SimulatorDevice) async throws -> Data {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("loupe-sim-\(UUID().uuidString).png")
-        // Unique per call, so several drivers can shoot at once, and always removed.
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let args = ["io", device.udid, "screenshot", "--type=png", "--", url.path]
-        let output = try await Simctl.run(args, timeout: 60)
-        guard output.succeeded else {
-            throw LoupeError.failed(Simctl.failureMessage(args: args, output: output))
-        }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            throw LoupeError.failed(
-                "simctl exited 0 but wrote no screenshot for \(device.name) (\(device.udid)). "
-                    + "simctl said: \(output.diagnostics)")
-        }
-        return data
-    }
-
-    /// Screenshots ~250 ms apart until two in a row are identical.
-    ///
-    /// Byte equality is the right test on a simulator: its PNG encoder is
-    /// deterministic, so two identical frames really do produce identical files.
-    /// Returns the last frame either way — a caller who asked for a screenshot gets
-    /// a screenshot, and `settled == false` is surfaced as a capture note rather
-    /// than an error, because a blinking caret or a spinner never settles and that
-    /// must not make `capture` fail.
-    func settledScreenshot(_ device: SimulatorDevice, timeout: Double) async throws
-        -> (png: Data, settled: Bool) {
-        var previous = try await rawScreenshot(device)
-        guard timeout > 0 else { return (previous, false) }
-
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            try await Task.sleep(for: .milliseconds(250))
-            let next = try await rawScreenshot(device)
-            if next == previous { return (next, true) }
-            previous = next
-        }
-        return (previous, false)
     }
 
     /// A cropped screenshot and what it took to produce it.
