@@ -777,3 +777,94 @@ cold/warm host matrix must still be reproduced on a suitable host before the ful
 headless support promise or parent #39 can close. Please run that matrix on the
 reported configuration, retain the logs and result bundles, and report the
 actual window/restoration outcomes; orientation-only evidence is insufficient.
+
+## Duo display discovery and capture (#96)
+
+Source validation used main baseline `3f8bda9b8a549d762a77cb50b9809bd6898e7e1a`,
+Xcode 27.2 (27B52), CoreDevice devicectl 651.32 / JSON version 5, and the
+`iOS-27-2-iPhone19-4` runtime. Two fresh, run-owned Duo devices reproduced the
+baseline: screenshot without a display failed with exit 22,
+`NSPOSIXErrorDomain, code=22`, and `Cannot choose between 2 displays`. Boot
+readiness repeated that permanent failure for 120 seconds. On the second owned
+device the same failure was recorded with `loupe_before` before source edits;
+no before image could be produced.
+
+The operator supplied an external simulator test aid, `/tmp/sup_duo_pose/pose`
+(with its source `pose.m`). It dispatches private HID hinge events. It was used
+only to record fixtures and live evidence, and is **not** shipped or required by
+Loupe. The recording recipe was:
+
+```sh
+xcrun simctl spawn "$OWNED_UDID" /tmp/sup_duo_pose/pose hinge "$ANGLE" "$PREVIOUS_ANGLE"
+# Wait 3 seconds after the event sequence.
+xcrun simctl io "$OWNED_UDID" enumerate
+xcrun devicectl device info displays --device "$OWNED_UDID" --timeout 15 --json-output displays.json
+xcrun simctl io "$OWNED_UDID" screenshot --display=1 --type=png -- outer.png
+xcrun simctl io "$OWNED_UDID" screenshot --display=3 --type=png -- inner.png
+# Cross-check the selected screen's UUID using the separate capture API:
+xcrun devicectl device capture screenshot --device "$OWNED_UDID" \
+  --display-unique-id "$ACTIVE_UNIQUE_ID" --destination active.png
+```
+
+The real, unmodified query outputs are in `Tests/Fixtures/SimulatorDisplays`.
+JSON arguments retain the recording's original output filename. The closed,
+open and half-open fixtures correspond to 0°, 180° and 130° respectively.
+Synthetic malformed-state and reordered-ID tests modify those recordings in
+memory; they are not represented as additional live observations.
+
+| Hinge | `active` screen ID | Native pixel extent | Actual selected screenshot pixels | Scale |
+| --- | --- | --- | --- | --- |
+| Closed, 0° | 1 | 1398 × 2034 | 1398 × 2034 | 3 |
+| Open, 180° | 3 | 2007 × 2853 | 2853 × 2007 | 3 |
+| Half-open, 130° | 3 | 2007 × 2853 | 2853 × 2007 | 3 |
+
+`simctl io … enumerate` alone is **insufficient**: every framebuffer port says
+`Power state: On`, including the inactive panel. Connected Screens contains
+`Screen ID`, `Unique ID`, `Pixel Size`, `Preferred UI Scale` and `Screen Type`,
+but no per-screen active state. No selection is inferred from its ordering,
+port dimensions, brightness, profile model name or assumed ID numbers.
+
+Simulator support for devicectl was demonstrated with the owned simulator UDID.
+The supported JSON contract is `info.outcome == "success"`, `info.jsonVersion == 5`,
+and a nonempty `result.displays` array. Each entry supplies `displayId` (positive
+integer), `uniqueId` (UUID), `active` (Boolean), `nativeSize` (two positive integral
+pixel dimensions), `pointScale` (positive finite number), and `currentOrientation`
+(`rot0`, `rot90`, `rot180`, `rot270`). IDs and UUIDs must be unique. Exactly one
+entry must be active for automatic selection. Unknown versions, missing or
+malformed fields, and zero/multiple active entries fail explicitly. Explicit
+selection may capture an inactive screen; unknown IDs list the available IDs.
+Both panels reported `backlightState: activeOn` in all three postures, so that
+field is not a selection signal. `displayId` and `uniqueId` exactly matched
+simctl's Screen ID and Unique ID. Explicit simctl screenshots and devicectl
+UUID screenshots had matching extents for the selected panel. Default capture
+in both tools remained ambiguous even when only one entry had `active: true`.
+
+One warm preflight query cost about 95 ms for devicectl and 104 ms for enumerate.
+During the loaded three-posture recording, devicectl took 0.279–1.419 seconds
+and enumerate 0.332–2.797 seconds (one sample per posture; not a benchmark).
+Production selection uses **one devicectl subprocess per selected frame**,
+including temporary JSON-file I/O, then one simctl screenshot subprocess. It
+does not run enumerate as well. A previously unknown multi-display driver pays
+one failed screenshot, one discovery query and one selected screenshot on its
+first attempt. Subsequent frames refresh selection immediately before capture.
+A successful default single-display frame still runs only the original
+`io UDID screenshot --type=png -- PATH` command, with no display query.
+
+The per-driver injectable `SimulatorCaptureIO` limits test substitution to
+screenshot/query subprocesses, clock and sleep. `SimulatorScreenshotFrame`
+keeps PNG bytes, actual pixel extent and the matching `SimulatorDisplay`
+(including ID, UUID, scale and orientation) together. Settling compares all of
+these and returns the final frame. Selected-frame metrics override the cached
+preparation scale. Readiness uses the same path and passes the remaining deadline
+budget into queries and screenshots. Only the exact simctl startup diagnostic
+`Screen capture service not available.` is retryable; this diagnostic is present
+in the installed simctl executable. Other permanent/unknown errors, malformed
+queries, missing output files, decoding failures and cancellation propagate.
+One bounded ambiguity recovery is separate from readiness polling.
+
+Geometry, tree/scene membership, annotations, input routing, CLI flags and MCP
+propagation remain #97/#98 work. In particular, matching devicectl/simctl IDs
+and UUIDs does **not** establish a UIKit screen or XCUI index mapping. No live
+input, annotation, or geometry-bridge correctness is claimed here. The ignored
+`proof` corpus could not be recovered; tests omitting it are incomplete validation
+of that corpus, independently of the recorded display regressions.
