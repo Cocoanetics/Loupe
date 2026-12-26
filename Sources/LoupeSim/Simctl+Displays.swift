@@ -69,8 +69,7 @@ extension Simctl {
     static func displayInventory(_ udid: String, timeout: Double = 20) async throws -> SimulatorDisplayInventory {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("loupe-displays-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        let args = ["devicectl", "device", "info", "displays", "--device", udid,
-                    "--timeout", String(min(15, timeout)), "--json-output", url.path]
+        let args = displayQueryArguments(udid, output: url, timeout: timeout)
         let output = try await ToolProcess.run(executable: URL(fileURLWithPath: "/usr/bin/xcrun"),
                                                arguments: args, timeout: min(20, timeout))
         try Task.checkCancellation()
@@ -79,6 +78,14 @@ extension Simctl {
                                     + (String(data: output.err, encoding: .utf8) ?? "non-UTF8 diagnostics"))
         }
         return try SimulatorDisplayInventory(data: Data(contentsOf: url))
+    }
+
+    static func displayQueryArguments(_ udid: String, output: URL, timeout: Double) -> [String] {
+        // devicectl accepts integer seconds only. ToolProcess still enforces the
+        // exact (possibly fractional) remaining readiness budget independently.
+        let seconds = Int(max(1, min(15, timeout).rounded(.up)))
+        return ["devicectl", "device", "info", "displays", "--device", udid,
+                "--timeout", String(seconds), "--json-output", output.path]
     }
 
     struct ScreenshotFailure: LocalizedError {

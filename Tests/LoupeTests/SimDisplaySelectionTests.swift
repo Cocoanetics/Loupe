@@ -14,6 +14,14 @@ struct SimDisplaySelectionTests {
         #expect(inventory.displays.count == 2)
     }
 
+    @Test(arguments: [(20.0, "15"), (15.0, "15"), (2.5, "3"), (0.5, "1")])
+    func displayQueryTimeoutUsesIntegralCLISeconds(_ budget: Double, _ expected: String) throws {
+        let args = Simctl.displayQueryArguments("fixture", output: URL(fileURLWithPath: "/tmp/displays.json"),
+                                                timeout: budget)
+        let index = try #require(args.firstIndex(of: "--timeout"))
+        #expect(args[index + 1] == expected)
+    }
+
     @Test func explicitSelectionAndUnknownDisplayListsAvailableIDs() throws {
         let inventory = try SimDisplayRecordings.inventory("open")
         #expect(try inventory.selected(.id(1), device: "fixture").displayId == 1)
