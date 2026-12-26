@@ -998,3 +998,39 @@ selection, missing continuity, fold-away-and-back, scene replacement and epoch
 reset. Synthetic positive receipts test the contract only. The ignored `proof`
 corpus has no retained copy (`mc corpora`); tests omitting it are incomplete corpus
 validation. Final package verification is reported in the PR and issue wrap-up.
+
+### PR #105 native compilation follow-up
+
+Review found retained `UIScreen.main` deprecations in the touched bridge source.
+The iPad audit now obtains scale from the target probe and rejects unavailable or
+invalid scale. Production geometry obtains metric-only context from a unique
+screen reached through the runner's connected scenes; missing/ambiguous context
+leaves geometry invalid. This does not establish target ownership or complete
+#103's multi-display enforcement.
+
+The review follow-up compiled both native sources against Xcode 27.2: TaskDemo
+through inspect_ui and the test-only bridge scheme using `build-for-testing` in
+the prescribed scratch. inspect_ui's plain `build` action cannot build that
+scheme (exit 70, no build-action destinations). No project settings were changed.
+Native compilation also exposed the new audit's unavailable `NSStringFromCGRect`
+spelling; the harness and probe now use `NSCoder.string(for:)`. The existing
+native input-test helper now serializes coordinates as Double and carries the
+row-label identity metadata that production sends, fixing its CGFloat cast and
+form-control stale-reference failures without weakening production validation.
+
+On the inspect_ui-owned iPad Pro 11-inch (M5),
+`BEF5DE88-CD9E-4CBD-B9C4-1719B16C4F17`, all four scoped native tests passed:
+`testTargetControlChangesThroughActionHandler`, `testGeometryRejectsStaleSelection`,
+`testRecordTargetAndScreens`, and `testScreenshotExtentIncludesImageOrientation`.
+The native logs and XCTest attachments are retained in the managed scratch;
+`native-bridge-review-test.log` is the final combined build/test receipt.
+This adds single-display iPad execution evidence, not the missing Duo posture
+matrix or visual verification through an inspect_ui evidencePath.
+
+There were no Swift compiler warnings. Xcode's AppIntents metadata processor
+still warns that extraction is skipped for bundles without an AppIntents
+framework dependency; adding an unused dependency to hide it is inappropriate.
+UIKit also emits existing runtime advisories about future orientation and launch
+screen requirements in the fixture/generated test runner. Those are outside the
+source deprecation fix and would require project/runner configuration changes,
+which this task excludes. No warning suppression or configuration change was added.

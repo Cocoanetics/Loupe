@@ -77,15 +77,15 @@ private final class AuditSceneView: UIView {
                 "activationState": scene.activationState.rawValue,
                 "windowIsKey": window.isKeyWindow,
                 "windowBelongsToScene": scene.windows.contains { $0 === window },
-                "screenBounds": NSStringFromCGRect(scene.screen.bounds),
-                "screenNativeBounds": NSStringFromCGRect(scene.screen.nativeBounds),
+                "screenBounds": NSCoder.string(for: scene.screen.bounds),
+                "screenNativeBounds": NSCoder.string(for: scene.screen.nativeBounds),
                 "screenScale": scene.screen.scale,
                 "hostDisplayIdentity": NSNull(),
                 "screensFromConnectedTargetScenes": UIApplication.shared.connectedScenes.compactMap {
                     ($0 as? UIWindowScene).map { connected in
                         ["sceneSessionID": connected.session.persistentIdentifier,
                          "screenObject": String(describing: ObjectIdentifier(connected.screen)),
-                         "bounds": NSStringFromCGRect(connected.screen.bounds),
+                         "bounds": NSCoder.string(for: connected.screen.bounds),
                          "scale": connected.screen.scale] as [String: Any]
                     }
                 }
