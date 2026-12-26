@@ -25,6 +25,8 @@ private struct AuditSceneProbe: UIViewRepresentable {
 }
 
 private final class AuditSceneView: UIView {
+    private let probeEpoch = UUID().uuidString
+    private var attachmentRevision = 0
     override init(frame: CGRect) {
         super.init(frame: frame)
         isAccessibilityElement = true
@@ -37,6 +39,7 @@ private final class AuditSceneView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        attachmentRevision += 1
         if ProcessInfo.processInfo.arguments.contains("-loupe-audit-minimum") {
             window?.windowScene?.sizeRestrictions?.minimumSize = CGSize(width: 700, height: 500)
         }
@@ -64,7 +67,28 @@ private final class AuditSceneView: UIView {
                 "minimumWidth": scene.sizeRestrictions?.minimumSize.width ?? 0,
                 "appVersion": info["CFBundleShortVersionString"] as? String ?? "unset",
                 "appBuild": info["CFBundleVersion"] as? String ?? "unset",
-                "diagnosticsRevision": 1
+                "diagnosticsRevision": 2,
+                "probeEpoch": probeEpoch, "attachmentRevision": attachmentRevision,
+                "bundleID": Bundle.main.bundleIdentifier ?? "unset",
+                "sceneSessionID": scene.session.persistentIdentifier,
+                "sceneObject": String(describing: ObjectIdentifier(scene)),
+                "windowObject": String(describing: ObjectIdentifier(window)),
+                "screenObject": String(describing: ObjectIdentifier(scene.screen)),
+                "activationState": scene.activationState.rawValue,
+                "windowIsKey": window.isKeyWindow,
+                "windowBelongsToScene": scene.windows.contains { $0 === window },
+                "screenBounds": NSCoder.string(for: scene.screen.bounds),
+                "screenNativeBounds": NSCoder.string(for: scene.screen.nativeBounds),
+                "screenScale": scene.screen.scale,
+                "hostDisplayIdentity": NSNull(),
+                "screensFromConnectedTargetScenes": UIApplication.shared.connectedScenes.compactMap {
+                    ($0 as? UIWindowScene).map { connected in
+                        ["sceneSessionID": connected.session.persistentIdentifier,
+                         "screenObject": String(describing: ObjectIdentifier(connected.screen)),
+                         "bounds": NSCoder.string(for: connected.screen.bounds),
+                         "scale": connected.screen.scale] as [String: Any]
+                    }
+                }
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: value, options: .sortedKeys) else { return nil }
             return String(data: data, encoding: .utf8)

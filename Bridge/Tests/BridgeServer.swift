@@ -354,12 +354,14 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     private func describe(_ element: XCUIElement, session: AppSession) throws -> [String: Any] {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         let roots = try XCTUnwrap(session.handle(request("/describe")).body["roots"] as? [[String: Any]])
-        var described = try XCTUnwrap(roots.flatMap { DescribedTree.flattened($0) }.first {
+        let nodes = roots.flatMap { DescribedTree.flattened($0) }
+        var described = try XCTUnwrap(nodes.first {
             $0["identifier"] as? String ?? "" == element.identifier && $0["label"] as? String ?? "" == element.label
         })
         described["children"] = nil
-        described["x"] = element.frame.midX
-        described["y"] = element.frame.midY
+        described["rowLabels"] = DescribedTree.rowLabels(containing: described["id"] as? String, in: nodes)
+        described["x"] = Double(element.frame.midX)
+        described["y"] = Double(element.frame.midY)
         return described
     }
 
@@ -386,6 +388,41 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
     private func request(_ path: String, _ body: [String: Any] = [:]) -> Request {
         Request(headerText: "POST \(path) HTTP/1.1\r\nx-loupe-token: test",
                 body: try! JSONSerialization.data(withJSONObject: body))
+    }
+}
+
+/// Scoped identity audit. Run separately from testServe, once per prepared posture.
+/// Does not infer host identity from screenshot extent or query ordering.
+final class DisplayMappingAuditTests: XCTestCase {
+    @MainActor
+    func testRecordTargetAndScreens() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.cocoanetics.loupe.examples.taskdemo")
+        app.launchArguments = ["-loupe-audit"]
+        app.launch()
+        defer { app.terminate() }
+        let probe = app.otherElements["audit-scene"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 10))
+        let value = try XCTUnwrap(probe.value as? String)
+        let target = try JSONSerialization.jsonObject(with: Data(value.utf8))
+        // XCUIScreen has no public ID/UUID or target-window membership property.
+        let screens: [[String: Any]] = XCUIScreen.screens.map { screen in
+            let image = screen.screenshot().image
+            return ["processLocalObject": String(describing: ObjectIdentifier(screen)),
+                    "isMain": screen === XCUIScreen.main,
+                    "imageWidth": image.size.width, "imageHeight": image.size.height,
+                    "imageScale": image.scale, "hostDisplayIdentity": NSNull()]
+        }
+        let receipt: [String: Any] = [
+            "runtime": ProcessInfo.processInfo.operatingSystemVersionString,
+            "targetProbe": target, "xcuiActiveScreens": screens,
+            "targetWindowFrames": app.windows.allElementsBoundByIndex.map { NSCoder.string(for: $0.frame) },
+            "mappingStatus": "unsupported", "hostAssociationProven": false
+        ]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: receipt, options: .sortedKeys),
+                                       uniformTypeIdentifier: "public.json")
+        attachment.name = "display-mapping-observation"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
 
@@ -564,7 +601,7 @@ private final class NativeIPadAudit {
         try resize(settings)
         try require(try stable(settings).width <= 600, "Settings refused narrow neighbor sizing")
         for side in ["left", "right"] {
-            let display = displayFrame()
+            let display = try displayFrame()
             let settingsFrame = try stable(settings)
             try move(settings, x: side == "left" ? display.width - settingsFrame.width - 70 : 70, y: 100)
             app.activate()
@@ -791,10 +828,17 @@ private final class NativeIPadAudit {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any])
     }
 
-    private func displayFrame() -> CGRect {
+    private func targetScale(_ info: [String: Any]) throws -> Double {
+        let scale = try XCTUnwrap(info["screenScale"] as? Double, "target screen scale unavailable")
+        try require(scale.isFinite && scale > 0, "target screen scale is invalid")
+        return scale
+    }
+
+    private func displayFrame() throws -> CGRect {
+        let scale = try targetScale(scene())
         let image = XCUIScreen.main.screenshot().image
-        return CGRect(x: 0, y: 0, width: image.size.width * image.scale / UIScreen.main.scale,
-                      height: image.size.height * image.scale / UIScreen.main.scale)
+        return CGRect(x: 0, y: 0, width: image.size.width * image.scale / scale,
+                      height: image.size.height * image.scale / scale)
     }
 
     private func capture(_ label: String, extra: [String: Any] = [:]) throws {
@@ -824,7 +868,7 @@ private final class NativeIPadAudit {
                                   "height": screenshot.image.size.height * screenshot.image.scale],
             "rawCGImagePixels": ["width": pixels.width, "height": pixels.height],
             "screenshotImageOrientation": screenshot.image.imageOrientation.rawValue,
-            "scale": UIScreen.main.scale, "boundsVerifiedBeforeAndAfter": true
+            "scale": try targetScale(info), "boundsVerifiedBeforeAndAfter": true
         ]
         metadata.merge(extra) { _, new in new }
         let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]),
@@ -1008,16 +1052,24 @@ private final class AppSession {
         ["x": frame.origin.x, "y": frame.origin.y, "width": frame.width, "height": frame.height]
     }
 
-    /// UIScreen supplies display metrics only. Never consult the runner's scene orientation.
+    /// A unique context-derived runner screen supplies metrics only, never target
+    /// ownership or orientation. Missing/ambiguous context leaves geometry invalid.
+    private static func contextScreen() -> UIScreen? {
+        let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+        guard Set(screens.map { ObjectIdentifier($0) }).count == 1 else { return nil }
+        return screens.first
+    }
+
+    /// Never consult the runner's scene orientation.
     /// For an element, the one window that counts is its own.
     private func geometry(
         app: XCUIApplication?, bundleID: String?, element: DescribedElement? = nil
     ) throws -> [String: Any] {
-        let screen = UIScreen.main
+        let screen = Self.contextScreen()
         let pixels = Self.screenshotPixelSize(XCUIScreen.main.screenshot().image)
         let extent = CGRect(origin: .zero, size: pixels)
-        let scale = screen.scale
-        let native = screen.nativeBounds.size
+        let scale = screen?.scale ?? 0
+        let native = screen?.nativeBounds.size ?? .zero
         let verified = scale.isFinite && scale > 0 && Self.valid(extent)
             && ((native.width == extent.width && native.height == extent.height)
                 || (native.height == extent.width && native.width == extent.height))
@@ -1053,7 +1105,7 @@ private final class AppSession {
             "selectedWindowID": status == "ready" ? visible[0]["id"]! : NSNull(),
             "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
             "backingScale": scale,
-            "scaleVerification": ["verified": verified, "source": "UIScreen.nativeBounds+framebuffer",
+            "scaleVerification": ["verified": verified, "source": "contextScreen.nativeBounds+framebuffer",
                                   "reason": verified ? "native display pixels match full framebuffer" :
                                     "display metrics do not match the current framebuffer"]
         ]
