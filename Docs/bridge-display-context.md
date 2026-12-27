@@ -24,7 +24,7 @@ and app input for the rest of that session, including a return to one active
 screen. XCUI cannot detect inactive panels: the host inventory gate is essential.
 Direct native test sessions retain the old single-screen compatibility path.
 
-Both compiled revision literals are `loupe-display-context-20261227-3`, protocol
+Both compiled revision literals are `loupe-display-context-20261227-4`, protocol
 is 3, and `display-context` is required. Existing authenticated recovery retains
 app selection, reuses compatible runners and retains busy runners on timeout.
 
@@ -57,7 +57,7 @@ app selection, reuses compatible runners and retains busy runners on timeout.
 
 The epoch is fresh for each runner session. Explicit selection, launch, activate,
 background, termination and orientation operations, changed host selection and
-changed sampled geometry invalidate prior tokens. Counter exhaustion replaces
+changed sampled display geometry invalidate prior tokens. Counter exhaustion replaces
 the epoch. This is **not** a continuous arbitrary-target scene observer: unseen
 away-and-back target transitions cannot be inferred from equal samples. Such an
 observer and independent target membership proof are prerequisites for any future
@@ -79,3 +79,9 @@ posture receipts or native endpoint execution are claimed by package verificatio
 The ignored `proof` corpus has no retained copy; configured tests do not establish
 coverage of those absent image assets. There is no visible product change requiring
 before/after screenshots.
+
+Display transition detection compares only request-independent display metrics:
+point bounds, actual framebuffer pixels, scale/provenance and device orientation.
+Changing the requested app, element or selected window does not advance the global
+generation. Per-delivery signatures still include the target, selected window and
+its bounds, and are revalidated immediately before input.

@@ -42,4 +42,51 @@ struct ProductionBridgeDisplayContextTests {
             try context.observe(activeScreens: 1, selection: ["active": false])
         }
     }
+    @Test func switchingStableAppAndKeyboardWindowsPreservesDescribedContext() throws {
+        var context = RunnerDisplayContext()
+        let original = context.value
+        // The native handler sees a different selected candidate list for each
+        // element. These include unequal app windows and equivalent keyboard windows.
+        for (index, width) in [(0, 400.0), (1, 200.0), (2, 400.0), (0, 400.0)] {
+            for _ in 0..<2 { // inputGeometry reads twice using the same described context
+                var geometry = Self.displayGeometry()
+                geometry["selectedWindowID"] = "window-\(index)"
+                geometry["windows"] = [["id": "window-\(index)", "frame": ["width": width]]]
+                geometry["status"] = index == 1 ? "ambiguous" : "ready"
+                geometry["bundleID"] = index == 1 ? "other.app" : "target.app"
+                let changed = try context.observeGeometry(geometry)
+                #expect(!changed)
+                #expect(RunnerDisplayContext.matches(original, context.value))
+            }
+        }
+    }
+
+    @Test func actualDisplayTransitionsStillInvalidateDescribedContext() throws {
+        var context = RunnerDisplayContext()
+        let geometry = Self.displayGeometry()
+        _ = try context.observeGeometry(geometry)
+        let original = context.value
+        var rotated = geometry
+        rotated["deviceOrientation"] = "landscape-left"
+        let changed = try context.observeGeometry(rotated)
+        #expect(changed)
+        #expect(!RunnerDisplayContext.matches(original, context.value))
+        let returned = try context.observeGeometry(geometry)
+        #expect(returned)
+        #expect(!RunnerDisplayContext.matches(original, context.value))
+        for field in ["displayFrame", "capturePixels", "backingScale", "scaleVerification"] {
+            var changedMetric = geometry
+            changedMetric.removeValue(forKey: field)
+            let changed = try context.observeGeometry(changedMetric)
+            #expect(changed)
+            _ = try context.observeGeometry(geometry)
+        }
+    }
+
+    private static func displayGeometry() -> [String: Any] {
+        ["displayFrame": ["width": 1024, "height": 1366],
+         "capturePixels": ["width": 2048, "height": 2732], "backingScale": 2.0,
+         "scaleVerification": ["verified": true], "deviceOrientation": "portrait"]
+    }
+
 }

@@ -131,6 +131,7 @@ struct RunnerDisplayContext {
 
     private(set) var epoch = UUID().uuidString
     private(set) var generation: UInt64 = 0
+    private var lastDisplayMetrics: Data?
     private var sawMultipleScreens = false
     private var hostSelection: [String: Any]?
 
@@ -150,6 +151,21 @@ struct RunnerDisplayContext {
             hostSelection = selection
         }
         if let selection, selection["active"] as? Bool != true { throw Rejection.inactiveDisplay }
+    }
+
+    /// Every request observes the same display scope. Requested target/window,
+    /// visibility status and element-specific candidate lists belong only to the
+    /// delivery signature; comparing them globally invalidates stable windows.
+    mutating func observeGeometry(_ geometry: [String: Any]) throws -> Bool {
+        let fields: Set<String> = [
+            "displayFrame", "capturePixels", "backingScale", "scaleVerification", "deviceOrientation"
+        ]
+        let metrics = try JSONSerialization.data(
+            withJSONObject: geometry.filter { fields.contains($0.key) }, options: .sortedKeys)
+        let changed = lastDisplayMetrics.map { $0 != metrics } ?? false
+        lastDisplayMetrics = metrics
+        if changed { invalidate() }
+        return changed
     }
 
     mutating func invalidate() {

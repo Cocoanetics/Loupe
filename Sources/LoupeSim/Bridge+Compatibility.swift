@@ -3,7 +3,7 @@ import LoupeCore
 
 extension Bridge {
     // Must match the literal compiled into BridgeServer.swift. Bump when the runner changes.
-    static let runnerRevision = "loupe-display-context-20261227-3"
+    static let runnerRevision = "loupe-display-context-20261227-4"
     static let protocolVersion = 3
     static let requiredCapabilities: Set<String> = [
         "orientation", "state", "passive-selection", "geometry", "screen-point-input", "display-context"

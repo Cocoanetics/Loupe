@@ -930,7 +930,7 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-display-context-20261227-3"
+    static let revision = "loupe-display-context-20261227-4"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
@@ -957,7 +957,6 @@ private final class AppSession {
         let element: DescribedElement?
     }
     private var geometryTokens: [String: IssuedGeometry] = [:]
-    private var lastGeometrySignature: String?
     private var mappingContext = RunnerDisplayContext()
 
     private func requireDisplayContext(_ request: Request) throws {
@@ -1014,9 +1013,7 @@ private final class AppSession {
                     }
                     var result = try geometry(app: target, bundleID: identifier, element: element)
                     result.removeValue(forKey: "displayContext")
-                    let observed = try Self.signature(result)
-                    if let previous = lastGeometrySignature, previous != observed { invalidateContext() }
-                    lastGeometrySignature = observed
+                    if try mappingContext.observeGeometry(result) { geometryTokens.removeAll() }
                     result["displayContext"] = displayContext
                     let signature = try Self.signature(result)
                     let token = UUID().uuidString
