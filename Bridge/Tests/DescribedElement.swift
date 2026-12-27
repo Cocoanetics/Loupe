@@ -71,7 +71,7 @@ struct DescribedElement {
     /// Whatever comes or goes shifts the paths and window numbers after it, so a path alone can
     /// lead to something else by now. It has to have the same type and name, to be in the same
     /// list row, and the point must still lie on it.
-    func currentPath(in root: [String: Any]) -> String? {
+    func currentPath(in root: [String: Any], afterFocus: Bool = false) -> String? {
         let nodes = DescribedTree.flattened(root)
         let similar = nodes.filter {
             $0["rawRole"] as? String == type && $0["identifier"] as? String == identifier
@@ -81,12 +81,15 @@ struct DescribedElement {
         }
         let name = Self.name(label, rowLabels)
         var same = similar.filter { $0.name == name }
-        if same.isEmpty {
+        if same.isEmpty, !afterFocus {
             // A clock or a counter in the label or the row has moved on.
             same = similar.filter { $0.name.map(Self.withoutDigits) == name.map(Self.withoutDigits) }
         }
         let paths = same.map(\.node).filter { node in
-            guard DescribedTree.frame(of: node).contains(point) else { return false }
+            if afterFocus {
+                guard ["textField", "secureTextField", "textView", "searchField"].contains(type ?? ""),
+                      node["focused"] as? Bool == true, !DescribedTree.frame(of: node).isEmpty else { return false }
+            } else if !DescribedTree.frame(of: node).contains(point) { return false }
             guard let owningWindow else { return true }
             guard let path = node["id"] as? String,
                   let index = DescribedTree.windowIndex(containing: path, in: root) else { return false }
@@ -95,6 +98,7 @@ struct DescribedElement {
                 && DescribedTree.frame(of: live) == DescribedTree.frame(of: owningWindow)
         }
             .compactMap { $0["id"] as? String }
+        if afterFocus { return paths.count == 1 ? paths.first : nil }
         if paths.contains(path) { return path }
         // Without a name, only its place tells it from others.
         return identifier == nil && label == nil ? nil : paths.first

@@ -24,7 +24,7 @@ and app input for the rest of that session, including a return to one active
 screen. XCUI cannot detect inactive panels: the host inventory gate is essential.
 Direct native test sessions retain the old single-screen compatibility path.
 
-Both compiled revision literals are `loupe-display-context-20261227-4`, protocol
+Both compiled revision literals are `loupe-display-context-20261227-5`, protocol
 is 3, and `display-context` is required. Existing authenticated recovery retains
 app selection, reuses compatible runners and retains busy runners on timeout.
 
@@ -85,3 +85,13 @@ point bounds, actual framebuffer pixels, scale/provenance and device orientation
 Changing the requested app, element or selected window does not advance the global
 generation. Per-delivery signatures still include the target, selected window and
 its bounds, and are revalidated immediately before input.
+
+Delivery observations feed the same display tracker before element resolution,
+including when resolution or delivery is rejected. Observed away-and-back changes
+therefore cannot revive an earlier token. After tap-and-type, the focused editable
+control is matched by identity and row in its owning window without requiring its
+pre-tap centre; ordinary touches still require point containment. Native endpoint
+regressions cover rejected delivery followed by return, and an opt-in TaskDemo
+lower-field fixture (`-loupe-keyboard-scroll`) whose keyboard scrolls the field.
+These native cases require separate Xcode execution; package tests exercise the
+shared reference policy, not the native endpoints.

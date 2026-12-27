@@ -138,6 +138,9 @@ struct AddTaskView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if ProcessInfo.processInfo.arguments.contains("-loupe-keyboard-scroll") {
+                    Color.clear.frame(height: 350).accessibilityHidden(true)
+                }
                 TextField("Title", text: $title)
                     .accessibilityIdentifier("new-title")
             }
