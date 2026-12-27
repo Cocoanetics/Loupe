@@ -6,6 +6,19 @@ import Testing
 
 final class GeometryFixture: Sendable {
     private let udid = UUID().uuidString
+    let contextStatus = Locked("single-display")
+    let contextGeneration = Locked(0)
+    let hostSelection = Locked<[String: Any]?>(nil)
+    let swapDisplayBetweenReads = Locked(false)
+    var displayContext: [String: Any] {
+        ["status": contextStatus.value, "source": "fixture", "epoch": "fixture-epoch",
+         "generation": contextGeneration.value, "hostSelection": hostSelection.value as Any? ?? NSNull()]
+    }
+    let actualTouches = Locked(0)
+    let changeAfterDescribe = Locked(false)
+    let changeBetweenReads = Locked(false)
+    let changeBeforeDelivery = Locked(false)
+    private let issuedContexts = Locked<[String: Int]>([:])
     let roots = Locked<[UINode]?>(nil)
     /// What the app shows, as the runner describes it. It goes on to the next screen once it has been described.
     let screens = Locked<[[String: Any]]>([])
@@ -35,7 +48,15 @@ final class GeometryFixture: Sendable {
     }
 
     func driver(connection: Bridge) -> SimDriver {
-        let driver = SimDriver(deviceLocator: udid)
+        var captureIO = SimulatorCaptureIO.live
+        captureIO.inventory = { _, _ in
+            try SimulatorDisplayInventory(data: JSONSerialization.data(withJSONObject: [
+                "info": ["outcome": "success", "jsonVersion": 5],
+                "result": ["displays": [["displayId": 1, "uniqueId": "AA025454-BDC2-4CC0-B918-6DDEFC486E6C",
+                    "active": true, "nativeSize": [2048, 2732], "pointScale": 2, "currentOrientation": "rot0"]]]
+            ]))
+        }
+        let driver = SimDriver(deviceLocator: udid, captureIO: captureIO)
         driver.liveBridge.value = connection
         driver.ready.value = .init(
             device: SimulatorDevice(udid: udid, name: "fixture", state: "Booted",
@@ -51,7 +72,7 @@ final class GeometryFixture: Sendable {
         let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
         let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
         if path == "/geometry" {
-            geometryReads.value += 1
+            if let rejection = try beginGeometry(body, token: token) { return rejection }
             requestedBundle.value = body["bundleID"] as? String
             let element = body["element"] as? [String: Any]
             if let element {
@@ -65,6 +86,7 @@ final class GeometryFixture: Sendable {
                 || (element != nil && status.value == "ambiguous")
             let windowFrame = status.value == "zero-window" ? Frame(x: 420, y: 80, width: 0, height: 0) : frame.value
             result = [
+                "displayContext": displayContext,
                 "bundleID": "fixture.app", "appState": status.value == "background" ? 2 : 4,
                 "interfaceOrientation": "unknown", "deviceOrientation": "portrait",
                 "status": ready ? "ready" : status.value,
@@ -80,16 +102,45 @@ final class GeometryFixture: Sendable {
             ]
         } else if path == "/describe" {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
-            result = ["roots": try describedRoots()]
+            result = ["roots": try describedRoots(), "displayContext": displayContext]
+            if changeAfterDescribe.value { contextGeneration.value += 2 }
         } else if path == "/health" {
             result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
                       "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]
         } else {
-            actions.value += [body]
-            result = rejectDelivery.value || staleToken ? ["error": "stale geometry"] : ["message": "delivered"]
+            return try delivery(path, body: body, staleToken: staleToken)
         }
+        return (200, try JSONSerialization.data(withJSONObject: result))
+    }
+
+    private func delivery(_ path: String, body: [String: Any], staleToken: Bool) throws -> (Int, Data) {
+        actions.value += [body]
+        if changeBeforeDelivery.value { contextGeneration.value += 2 }
+        let staleContext = issuedContexts.value[body["geometryToken"] as? String ?? ""] != contextGeneration.value
+        if path == "/act", staleContext {
+            return (400, try JSONSerialization.data(
+                withJSONObject: ["error": "stale display context; capture again"]))
+        }
+        if !rejectDelivery.value && !staleToken { actualTouches.value += 1 }
+        let result: [String: Any] = rejectDelivery.value || staleToken
+            ? ["error": "stale geometry"] : ["message": "delivered"]
         return (path == "/act" && (rejectDelivery.value || staleToken) ? 400 : 200,
                 try JSONSerialization.data(withJSONObject: result))
+    }
+
+    private func beginGeometry(_ body: [String: Any], token: String) throws -> (Int, Data)? {
+        geometryReads.value += 1
+        if swapDisplayBetweenReads.value && geometryReads.value == 2 {
+            hostSelection.value?["displayId"] = 3
+            hostSelection.value?["uniqueId"] = "F4EA0D02-14C8-438F-A7C2-5E76DFE0F5A8"
+        }
+        if changeBetweenReads.value && geometryReads.value == 2 { contextGeneration.value += 2 }
+        if let described = body["describedContext"] as? [String: Any],
+           described["generation"] as? Int != contextGeneration.value {
+            return (400, try JSONSerialization.data(withJSONObject: ["error": "stale described display context"]))
+        }
+        issuedContexts.value[token] = contextGeneration.value
+        return nil
     }
 
     private func describedRoots() throws -> Any {

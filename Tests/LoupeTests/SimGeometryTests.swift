@@ -8,7 +8,7 @@ import Testing
 
 @Suite("Simulator window geometry", .serialized)
 struct SimGeometryTests {
-    @Test(arguments: ["geometry", "screen-point-input"])
+    @Test(arguments: ["geometry", "screen-point-input", "display-context"])
     func coordinateSemanticsRequireBothCapabilities(_ capability: String) {
         let health = Bridge.Health(
             bundleID: "fixture", protocolVersion: Bridge.protocolVersion,

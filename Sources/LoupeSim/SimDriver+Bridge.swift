@@ -4,16 +4,33 @@ import LoupeCore
 extension SimDriver {
 
     /// The bridge for this driver's device, started on first use.
-    func bridge() async throws -> Bridge {
+    func bridge(displayScoped: Bool = false) async throws -> Bridge {
         let device = try await ensureReady().device
-        let bridge = try await Bridge.live(for: device.udid, cached: liveBridge.value)
+        let selection: Data?
+        if displayScoped { selection = try await bridgeDisplay(on: device.udid) } else { selection = nil }
+        var bridge = try await Bridge.live(for: device.udid, cached: liveBridge.value)
+        bridge.selectedDisplay = selection
         liveBridge.value = bridge
         return bridge
     }
 
+    /// Reject before starting a runner. Inventory includes inactive panels, unlike
+    /// XCUIScreen's active-only list; a closed Duo is still a multi-display device.
+    func bridgeDisplay(on udid: String) async throws -> Data {
+        let inventory = try await captureIO.inventory(udid, 20)
+        let selected = try inventory.selected(displaySelection, device: udid)
+        let mapping = SimulatorDisplayMapping(simulatorID: udid, selected: selected,
+            bundleID: "", generation: .init(epoch: UUID(), revision: 0), continuousObservation: false)
+        guard inventory.displays.count == 1, selected.active else {
+            throw LoupeError.unsupported("unverified selected display: \(mapping.resolvePublicAPIs()); "
+                + "capture explicitly with simctl; use a single-display simulator for describe and input")
+        }
+        return try JSONEncoder().encode(selected)
+    }
+
     /// The tree of whatever the bridge is pointed at.
     func describeViaBridge(_ options: DescribeOptions) async throws -> [UINode] {
-        let bridge = try await bridge()
+        let bridge = try await bridge(displayScoped: true)
         if try await bridge.health().bundleID.isEmpty {
             throw LoupeError.failed(
                 "no app is selected on the simulator — run `loupe act sim:… --step launch:<bundle id>` "
@@ -105,7 +122,7 @@ extension SimDriver {
     /// setup is a separate finite XCTest flow (Docs/simulator-audits.md), not an
     /// arbitrary size setter exposed by the SwiftScript XCUI facade.
     func performViaBridge(_ action: UIAction) async throws -> ActionResult? {
-        try await performViaBridge(action, via: bridge())
+        try await performViaBridge(action, via: bridge(displayScoped: true))
     }
 
     /// Injectable connection; conversion and transport are the production action path.
@@ -131,11 +148,15 @@ extension SimDriver {
                     payload: Secrets.redact(value))
 
             case .type(let text):
-                let message = try await bridge.perform(kind: "type", extra: ["text": text])
+                let geometry = try await inputGeometry(via: bridge)
+                _ = try geometry.requireWindow()
+                let message = try await deliver(geometry, via: bridge, kind: "type", extra: ["text": text])
                 return ActionResult(message: message)
 
             case .key(let key):
-                let message = try await bridge.perform(kind: "key", extra: ["key": key])
+                let geometry = try await inputGeometry(via: bridge)
+                _ = try geometry.requireWindow()
+                let message = try await deliver(geometry, via: bridge, kind: "key", extra: ["key": key])
                 return ActionResult(message: "\(message): \(key)")
 
             case .click(let x, let y, let space, _):
@@ -212,13 +233,16 @@ extension SimDriver {
     /// An element as the runner described it a moment ago.
     struct LocatedElement {
         let node: UINode
+        let context: SimulatorGeometry.DisplayContext
+        let owningWindow: UINode?
         let point: CGPoint
         /// The labels in its list row. Every row may have the same buttons.
         let rowLabels: [String]?
     }
 
     private func locate(_ needle: String, via bridge: Bridge) async throws -> LocatedElement {
-        let roots = try await bridge.describe()
+        let described = try await bridge.contextualDescription()
+        let roots = described.roots
         let all = roots.flatMap { $0.flattened() }
         guard let node = Self.match(needle, in: all) else {
             throw LoupeError.nodeNotFound(needle)
@@ -227,7 +251,9 @@ extension SimDriver {
             throw LoupeError.failed("'\(needle)' has no frame to tap")
         }
         let row = all.last { $0.rawRole == "cell" && $0.subtree(withID: node.id) != nil }
-        return LocatedElement(node: node, point: CGPoint(x: frame.centerX, y: frame.centerY),
+        let window = all.last { $0.rawRole == "window" && $0.subtree(withID: node.id) != nil }
+        return LocatedElement(node: node, context: described.context, owningWindow: window,
+                              point: CGPoint(x: frame.centerX, y: frame.centerY),
                               rowLabels: row?.flattened().compactMap(\.label))
     }
 

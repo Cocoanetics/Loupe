@@ -56,7 +56,7 @@ struct BridgeCompatibilityTests {
 
     @Test func incompatibleRecoveryMigratesDescriptorsAndIsolatesDevices() async throws {
         for memory in [false, true] {
-            for contract in ["legacy", "missing-capability", "stale-revision"] {
+            for contract in ["legacy", "missing-capability", "stale-revision", "v2", "missing-display-context"] {
                 let registry = try Self.registry()
                 defer { try? FileManager.default.removeItem(at: registry) }
                 let legacy = Self.descriptor("phone", app: "remembered.app")
@@ -275,6 +275,10 @@ extension BridgeCompatibilityTests {
         if contract == "legacy" { return Data(#"{"bundleID":"remembered.app"}"#.utf8) }
         var health = health()
         if contract == "missing-capability" { health.capabilities = ["state"] }
+        if contract == "v2" { health.protocolVersion = 2 }
+        if contract == "missing-display-context" {
+            health.capabilities = Array(Bridge.requiredCapabilities.subtracting(["display-context"]))
+        }
         if contract == "stale-revision" { health.runnerRevision = "stale" }
         return try JSONEncoder().encode(health)
     }

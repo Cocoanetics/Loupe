@@ -51,12 +51,14 @@ struct DescribedElement {
     let rowLabels: [String]?
     /// Its centre, which is where the touch goes.
     let point: CGPoint
+    let owningWindow: [String: Any]?
 
     /// Nil without a place in the tree and a point.
     init?(_ raw: Any?) {
         guard let raw = raw as? [String: Any], let path = raw["id"] as? String,
               let x = raw["x"] as? Double, let y = raw["y"] as? Double else { return nil }
         self.path = path
+        owningWindow = raw["owningWindow"] as? [String: Any]
         type = raw["rawRole"] as? String
         identifier = raw["identifier"] as? String
         label = raw["label"] as? String
@@ -83,7 +85,15 @@ struct DescribedElement {
             // A clock or a counter in the label or the row has moved on.
             same = similar.filter { $0.name.map(Self.withoutDigits) == name.map(Self.withoutDigits) }
         }
-        let paths = same.map(\.node).filter { DescribedTree.frame(of: $0).contains(point) }
+        let paths = same.map(\.node).filter { node in
+            guard DescribedTree.frame(of: node).contains(point) else { return false }
+            guard let owningWindow else { return true }
+            guard let path = node["id"] as? String,
+                  let index = DescribedTree.windowIndex(containing: path, in: root) else { return false }
+            let live = DescribedTree.windows(in: root)[index]
+            return live["identifier"] as? String == owningWindow["identifier"] as? String
+                && DescribedTree.frame(of: live) == DescribedTree.frame(of: owningWindow)
+        }
             .compactMap { $0["id"] as? String }
         if paths.contains(path) { return path }
         // Without a name, only its place tells it from others.
@@ -97,5 +107,63 @@ struct DescribedElement {
 
     private static func withoutDigits(_ label: String?) -> String? {
         label?.filter { !$0.isNumber }
+    }
+}
+
+/// Runner policy shared with package regressions. A single active XCUI screen is
+/// compatibility behavior only; it is never evidence of host ID or target scene
+/// membership. The host must also reject inventories containing inactive panels.
+struct RunnerDisplayContext {
+    enum Rejection: Error {
+        case unverifiedDisplay
+        case inactiveDisplay
+
+        var message: String {
+            switch self {
+                case .unverifiedDisplay:
+                    return "unverified display context: public APIs cannot associate host display ID/UUID "
+                        + "with target scene/window membership; capture again; use a single-display simulator for input"
+                case .inactiveDisplay:
+                    return "inactive selected display; capture and describe again"
+            }
+        }
+    }
+
+    private(set) var epoch = UUID().uuidString
+    private(set) var generation: UInt64 = 0
+    private var sawMultipleScreens = false
+    private var hostSelection: [String: Any]?
+
+    var value: [String: Any] {
+        ["status": "single-display", "source": "single-display-compatibility (host identity unverified)",
+         "epoch": epoch, "generation": generation, "hostSelection": hostSelection as Any? ?? NSNull()]
+    }
+
+    mutating func observe(activeScreens: Int, selection: [String: Any]?) throws {
+        if activeScreens != 1 { sawMultipleScreens = true }
+        guard !sawMultipleScreens else {
+            epoch = UUID().uuidString
+            throw Rejection.unverifiedDisplay
+        }
+        if !Self.matches(selection ?? [:], hostSelection ?? [:]) {
+            invalidate()
+            hostSelection = selection
+        }
+        if let selection, selection["active"] as? Bool != true { throw Rejection.inactiveDisplay }
+    }
+
+    mutating func invalidate() {
+        if generation == .max {
+            epoch = UUID().uuidString
+            generation = 0
+        } else {
+            generation += 1
+        }
+    }
+
+    static func matches(_ first: [String: Any], _ second: [String: Any]) -> Bool {
+        let first = first.filter { !($0.value is NSNull) }
+        let second = second.filter { !($0.value is NSNull) }
+        return NSDictionary(dictionary: first).isEqual(to: second)
     }
 }
