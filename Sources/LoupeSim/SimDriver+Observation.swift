@@ -66,10 +66,10 @@ extension SimDriver {
         try await withOperation {
             let deadline = Date().addingTimeInterval(90)
             return try await Bridge.$observationDeadline.withValue(deadline) {
-                let bridge = try await self.bridge(displayScoped: true)
                 for attempt in 0..<2 {
                     try Task.checkCancellation()
                     guard Date() < deadline else { break }
+                    let bridge = try await self.bridge(displayScoped: true)
                     do { return try await body(bridge) } catch is ObservationChanged {
                         if attempt == 1 { break }
                     }

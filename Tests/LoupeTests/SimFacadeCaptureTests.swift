@@ -109,3 +109,27 @@ extension SimGeometryTests {
         #expect(fixture.actualTouches.value == 0)
     }
 }
+
+extension SimGeometryTests {
+    @Test func observationRetryRefreshesHostOrientationBeforePairingCapture() async throws {
+        let fixture = GeometryFixture()
+        fixture.observeHostSelection.value = true
+        fixture.rotateAfterDescribe.value = true
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge,
+            screenshot: try SimDisplayRecordings.png(width: 2048, height: 2732),
+            rotatedScreenshot: try SimDisplayRecordings.png(width: 2732, height: 2048))
+        let observation = try await driver.contextualCapture(.init(settle: false))
+        #expect(fixture.inventoryReads.value == 2)
+        #expect(observation.description.geometry.displayContext.hostSelection?.currentOrientation == "rot90")
+        #expect(observation.capture.simulatorContext?.framebufferPixels
+                == Frame(x: 0, y: 0, width: 2732, height: 2048))
+        try await driver.withOperation(expectedContext: observation.capture.simulatorContext) {
+            _ = try await driver.perform(.click(x: 0.5, y: 0.5, space: .normalized, viaCursor: false))
+        }
+        #expect(fixture.actualTouches.value == 1)
+        let generation = try #require(observation.capture.simulatorContext?.generation)
+        #expect(generation.revision == UInt64(fixture.contextGeneration.value))
+    }
+}

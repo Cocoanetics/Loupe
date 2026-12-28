@@ -14,6 +14,10 @@ final class GeometryFixture: Sendable {
         ["status": contextStatus.value, "source": "fixture", "epoch": "fixture-epoch",
          "generation": contextGeneration.value, "hostSelection": hostSelection.value as Any? ?? NSNull()]
     }
+    let inventoryOrientation = Locked("rot0")
+    let rotateAfterDescribe = Locked(false)
+    let observeHostSelection = Locked(false)
+    let inventoryReads = Locked(0)
     let actualTouches = Locked(0)
     let changeAfterDescribe = Locked(false)
     let transitionsAfterDescribe = Locked(0)
@@ -49,19 +53,23 @@ final class GeometryFixture: Sendable {
         return Bridge(udid: udid, port: 1234, token: "test", session: URLSession(configuration: config))
     }
 
-    func driver(connection: Bridge, screenshot: Data? = nil) -> SimDriver {
+    func driver(connection: Bridge, screenshot: Data? = nil, rotatedScreenshot: Data? = nil) -> SimDriver {
         var captureIO = SimulatorCaptureIO.live
-        captureIO.inventory = { _, _ in
-            try SimulatorDisplayInventory(data: JSONSerialization.data(withJSONObject: [
+        captureIO.inventory = { [self] _, _ in
+            inventoryReads.withLock { $0 += 1 }
+            return try SimulatorDisplayInventory(data: JSONSerialization.data(withJSONObject: [
                 "info": ["outcome": "success", "jsonVersion": 5],
                 "result": ["displays": [["displayId": 1, "uniqueId": "AA025454-BDC2-4CC0-B918-6DDEFC486E6C",
-                    "active": true, "nativeSize": [2048, 2732], "pointScale": 2, "currentOrientation": "rot0"]]]
+                    "active": true, "nativeSize": [2048, 2732], "pointScale": 2,
+                    "currentOrientation": inventoryOrientation.value]]]
             ]))
         }
         if let screenshot {
             captureIO.run = { [self] args, _ in
                 screenshotCount.withLock { $0 += 1 }
-                try screenshot.write(to: URL(fileURLWithPath: #require(args.last)))
+                let image = inventoryOrientation.value == "rot90"
+                    ? (rotatedScreenshot ?? screenshot) : screenshot
+                try image.write(to: URL(fileURLWithPath: #require(args.last)))
                 return Simctl.Output(status: 0, out: "", err: "")
             }
         }
@@ -77,6 +85,7 @@ final class GeometryFixture: Sendable {
 
     func reply(_ path: String, body: [String: Any]) throws -> (Int, Data) {
         paths.value += [path]
+        observeSelection(body)
         let result: [String: Any]
         let token = tokenGeneration.value == 0 ? "fresh-token" : "fresh-token-\(tokenGeneration.value)"
         let staleToken = expireTokensOnDescribe.value && path == "/act" && body["geometryToken"] as? String != token
@@ -101,8 +110,9 @@ final class GeometryFixture: Sendable {
                 "status": ready ? "ready" : status.value,
                 "windows": windows(windowFrame),
                 "selectedWindowID": ready ? (element == nil ? "window-0" : elementWindow.value) : NSNull(),
-                "displayFrame": Self.raw(Frame(x: 0, y: 0, width: 1024, height: 1366)),
-                "capturePixels": Self.raw(Frame(x: 0, y: 0, width: 1024 * scale.value, height: 1366 * scale.value)),
+                "displayFrame": Self.raw(displayBounds),
+                "capturePixels": Self.raw(Frame(x: 0, y: 0,
+                    width: displayBounds.width * scale.value, height: displayBounds.height * scale.value)),
                 "backingScale": scale.value,
                 "scaleVerification": ["verified": status.value != "unverified",
                                       "source": "fixture", "reason": "fixture"],
@@ -112,11 +122,7 @@ final class GeometryFixture: Sendable {
         } else if path == "/describe" {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
             result = ["roots": try describedRoots(), "displayContext": displayContext]
-            if changeAfterDescribe.value { contextGeneration.value += 2 }
-            if transitionsAfterDescribe.value > 0 {
-                transitionsAfterDescribe.value -= 1
-                contextGeneration.value += 2
-            }
+            finishDescription()
         } else if path == "/health" {
             result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
                       "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]
@@ -124,6 +130,35 @@ final class GeometryFixture: Sendable {
             return try delivery(path, body: body, staleToken: staleToken)
         }
         return (200, try JSONSerialization.data(withJSONObject: result))
+    }
+
+    private var displayBounds: Frame {
+        let landscape = inventoryOrientation.value == "rot90"
+        return Frame(x: 0, y: 0, width: landscape ? 1366 : 1024, height: landscape ? 1024 : 1366)
+    }
+
+    private func observeSelection(_ body: [String: Any]) {
+        if observeHostSelection.value, let selected = body["selectedDisplay"] as? [String: Any] {
+            if let previous = hostSelection.value,
+               previous["currentOrientation"] as? String != selected["currentOrientation"] as? String {
+                contextGeneration.value += 1
+            }
+            hostSelection.value = selected
+        }
+    }
+
+    private func finishDescription() {
+        if rotateAfterDescribe.value {
+            rotateAfterDescribe.value = false
+            inventoryOrientation.value = "rot90"
+            frame.value = Frame(x: 80, y: 420, width: 600, height: 400)
+            contextGeneration.value += 1
+        }
+        if changeAfterDescribe.value { contextGeneration.value += 2 }
+        if transitionsAfterDescribe.value > 0 {
+            transitionsAfterDescribe.value -= 1
+            contextGeneration.value += 2
+        }
     }
 
     private func delivery(_ path: String, body: [String: Any], staleToken: Bool) throws -> (Int, Data) {
