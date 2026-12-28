@@ -89,7 +89,10 @@ extension UIAction {
             case "key": return .key(argument)
             case "scroll":
                 let parts = argument.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-                let (dx, dy) = try numberPair(argument: String(parts[0]), raw: raw)
+                guard let (dx, dy) = numberPair(String(parts[0])) else {
+                    throw LoupeError.failed(
+                        "step '\(raw)' needs two numbers: dx,dy or dx,dy@element, e.g. scroll:0,-400")
+                }
                 return .scroll(dx: dx, dy: dy, node: parts.count == 2 ? String(parts[1]) : nil)
             default: return nil
         }
@@ -107,28 +110,24 @@ extension UIAction {
             space = named
             coordinates = String(argument[argument.index(after: colon)...])
         }
-        let numbers = coordinates.split(separator: ",").compactMap {
-            Double($0.trimmingCharacters(in: .whitespaces))
-        }
-        guard numbers.count == 2 else {
+        guard let (x, y) = numberPair(coordinates) else {
             throw LoupeError.failed(
-                "step '\(raw)' needs two numbers, e.g. click:120,240 or click:n:0.5,0.33")
+                "step '\(raw)' needs two numbers: x,y (window points), screen:x,y (screen points), "
+                    + "px:x,y (window pixels) or n:x,y (fractions, 0 to 1)")
         }
-        if space == .normalized, numbers.contains(where: { $0 < 0 || $0 > 1 }) {
+        if space == .normalized, [x, y].contains(where: { $0 < 0 || $0 > 1 }) {
             throw LoupeError.failed(
                 "step '\(raw)' uses normalized coordinates, which must be between 0 and 1")
         }
-        return (CGPoint(x: numbers[0], y: numbers[1]), space)
+        return (CGPoint(x: x, y: y), space)
     }
 
-    /// Two comma-separated numbers, as `scroll:0,-400` takes.
-    private static func numberPair(argument: String, raw: String) throws -> (Double, Double) {
-        let numbers = argument.split(separator: ",").compactMap {
-            Double($0.trimmingCharacters(in: .whitespaces))
-        }
-        guard numbers.count == 2 else {
-            throw LoupeError.failed("step '\(raw)' needs two numbers, e.g. click:120,240")
-        }
+    /// Exactly two comma-separated finite numbers, or nil. A part that is not a
+    /// number fails the pair: skipping it would read `1,x,2` as the point 1,2.
+    private static func numberPair(_ text: String) -> (Double, Double)? {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }.filter(\.isFinite)
+        guard parts.count == 2, numbers.count == 2 else { return nil }
         return (numbers[0], numbers[1])
     }
 
