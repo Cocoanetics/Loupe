@@ -65,3 +65,71 @@ private struct FacadeCaptureDriver: UIDriver {
     func describe(_ options: DescribeOptions) async throws -> [UINode] { nodes }
     func perform(_ action: UIAction) async throws -> ActionResult { throw LoupeError.failed("unused") }
 }
+
+extension SimGeometryTests {
+    @Test(arguments: [1, 2])
+    func annotationsRetryImageTreeAndConversionTogether(_ transitions: Int) async throws {
+        let fixture = GeometryFixture()
+        fixture.transitionsAfterDescribe.value = transitions
+        let png = try SimDisplayRecordings.png(width: 2048, height: 2732)
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge, screenshot: png)
+        var options = Loupe.Options()
+        options.driverFactory = { _, _ in driver }
+        do {
+            let result = try await Loupe.annotatedCapture(Target(surface: .sim, locator: "fixture"),
+                                                         options: options, capture: .init(settle: false))
+            #expect(transitions == 1)
+            #expect(result.capture.simulatorContext?.generation?.revision == 2)
+        } catch {
+            #expect(transitions == 2)
+            #expect(String(describing: error).contains("capture and describe again"))
+        }
+        #expect(fixture.screenshotCount.value == 2)
+        #expect(fixture.paths.value.filter { $0 == "/describe" }.count == 2)
+    }
+
+    @Test func expectedCaptureRejectsABAAndRawContextBeforeTouch() async throws {
+        let fixture = GeometryFixture()
+        let png = try SimDisplayRecordings.png(width: 2048, height: 2732)
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge, screenshot: png)
+        let paired = try await driver.contextualCapture(.init(settle: false))
+        let raw = try await driver.capture(.init(settle: false))
+        fixture.contextGeneration.value += 2
+        for context in [paired.capture.simulatorContext, raw.simulatorContext] {
+            await #expect(throws: LoupeError.self) {
+                try await driver.withOperation(expectedContext: context) {
+                    _ = try await driver.perform(.click(x: 620, y: 380, space: .screenPoints, viaCursor: false))
+                }
+            }
+        }
+        #expect(fixture.actualTouches.value == 0)
+    }
+}
+
+extension SimGeometryTests {
+    @Test func observationRetryRefreshesHostOrientationBeforePairingCapture() async throws {
+        let fixture = GeometryFixture()
+        fixture.observeHostSelection.value = true
+        fixture.rotateAfterDescribe.value = true
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge,
+            screenshot: try SimDisplayRecordings.png(width: 2048, height: 2732),
+            rotatedScreenshot: try SimDisplayRecordings.png(width: 2732, height: 2048))
+        let observation = try await driver.contextualCapture(.init(settle: false))
+        #expect(fixture.inventoryReads.value == 2)
+        #expect(observation.description.geometry.displayContext.hostSelection?.currentOrientation == "rot90")
+        #expect(observation.capture.simulatorContext?.framebufferPixels
+                == Frame(x: 0, y: 0, width: 2732, height: 2048))
+        try await driver.withOperation(expectedContext: observation.capture.simulatorContext) {
+            _ = try await driver.perform(.click(x: 0.5, y: 0.5, space: .normalized, viaCursor: false))
+        }
+        #expect(fixture.actualTouches.value == 1)
+        let generation = try #require(observation.capture.simulatorContext?.generation)
+        #expect(generation.revision == UInt64(fixture.contextGeneration.value))
+    }
+}

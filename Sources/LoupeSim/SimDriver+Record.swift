@@ -4,22 +4,26 @@ import LoupeCore
 extension SimDriver: RecordingDriver {
     public func startRecording(to url: URL, options: RecordOptions) async throws
         -> any RecordingHandle {
-        let ready = try await ensureReady()
-        try? FileManager.default.removeItem(at: url)
-        // Pinned here, in the driver, so every way of recording — one-shot,
-        // MCP, or a session's `record start` — shows the same status bar and
-        // puts the live one back when the handle stops. An override someone
-        // set on purpose is left alone.
-        let pin = options.pinStatusBar ? await !hasStatusBarOverride(ready.device) : false
-        if pin { try await setStatusBar() }
-        do {
-            return try await SimRecording.start(device: ready.device, url: url, pinnedStatusBar: pin) { [weak self] in
-                guard pin else { return }
-                _ = try? await self?.clearStatusBar()
+        return try await withOperation {
+            let ready = try await ensureReady()
+            try? FileManager.default.removeItem(at: url)
+            // Pinned here, in the driver, so every way of recording — one-shot,
+            // MCP, or a session's `record start` — shows the same status bar and
+            // puts the live one back when the handle stops. An override someone
+            // set on purpose is left alone.
+            let pin = options.pinStatusBar ? await !hasStatusBarOverride(ready.device) : false
+            if pin { try await setStatusBar() }
+            do {
+                return try await SimRecording.start(
+                    device: ready.device, url: url, pinnedStatusBar: pin
+                ) { [weak self] in
+                    guard pin else { return }
+                    _ = try? await self?.clearStatusBar()
+                }
+            } catch {
+                if pin { _ = try? await clearStatusBar() }
+                throw error
             }
-        } catch {
-            if pin { _ = try? await clearStatusBar() }
-            throw error
         }
     }
 }

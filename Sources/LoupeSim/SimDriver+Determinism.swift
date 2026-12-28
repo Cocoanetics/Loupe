@@ -20,23 +20,25 @@ extension SimDriver {
         wifiBars: Int? = 3,
         cellularBars: Int? = 4
     ) async throws -> ActionResult {
-        let ready = try await ensureReady()
+        return try await withOperation {
+            let ready = try await ensureReady()
 
-        var args = ["status_bar", ready.device.udid, "override"]
-        args += try Self.statusBarArguments(
-            time: time, batteryLevel: batteryLevel, wifiBars: wifiBars, cellularBars: cellularBars)
-        guard args.count > 3 else {
-            throw LoupeError.failed(
-                "setStatusBar needs at least one non-nil value (time, batteryLevel, wifiBars or "
-                    + "cellularBars)")
-        }
+            var args = ["status_bar", ready.device.udid, "override"]
+            args += try Self.statusBarArguments(
+                time: time, batteryLevel: batteryLevel, wifiBars: wifiBars, cellularBars: cellularBars)
+            guard args.count > 3 else {
+                throw LoupeError.failed(
+                    "setStatusBar needs at least one non-nil value (time, batteryLevel, wifiBars or "
+                        + "cellularBars)")
+            }
 
-        try await Simctl.check(args)
-        // The screen is deterministic now, so retract the warning.
-        self.ready.withLock { current in
-            current?.notes.removeAll { $0.hasPrefix(Self.liveStatusBarNote) }
+            try await Simctl.check(args)
+            // The screen is deterministic now, so retract the warning.
+            self.ready.withLock { current in
+                current?.notes.removeAll { $0.hasPrefix(Self.liveStatusBarNote) }
+            }
+            return ActionResult(message: "status bar overridden on \(ready.device.name)")
         }
-        return ActionResult(message: "status bar overridden on \(ready.device.name)")
     }
 
     /// Validates up front rather than letting simctl reject the combination: its
@@ -75,25 +77,29 @@ extension SimDriver {
     /// Removes every status bar override, restoring the live clock.
     @discardableResult
     public func clearStatusBar() async throws -> ActionResult {
-        let ready = try await ensureReady()
-        try await Simctl.check(["status_bar", ready.device.udid, "clear"])
-        self.ready.withLock { current in
-            guard var value = current,
-                !value.notes.contains(where: { $0.hasPrefix(Self.liveStatusBarNote) })
-            else { return }
-            value.notes.append(
-                Self.liveStatusBarNote
-                    + " — call setStatusBar() before a before/after pair to avoid a false diff")
-            current = value
+        return try await withOperation {
+            let ready = try await ensureReady()
+            try await Simctl.check(["status_bar", ready.device.udid, "clear"])
+            self.ready.withLock { current in
+                guard var value = current,
+                    !value.notes.contains(where: { $0.hasPrefix(Self.liveStatusBarNote) })
+                else { return }
+                value.notes.append(
+                    Self.liveStatusBarNote
+                        + " — call setStatusBar() before a before/after pair to avoid a false diff")
+                current = value
+            }
+            return ActionResult(message: "status bar overrides cleared on \(ready.device.name)")
         }
-        return ActionResult(message: "status bar overrides cleared on \(ready.device.name)")
     }
 
     /// Whether anything is currently pinned in the status bar, so a caller that
     /// pins it for a recording knows whether to clear it afterwards.
     public func isStatusBarOverridden() async throws -> Bool {
-        let ready = try await ensureReady()
-        return await hasStatusBarOverride(ready.device)
+        return try await withOperation {
+            let ready = try await ensureReady()
+            return await hasStatusBarOverride(ready.device)
+        }
     }
 
     /// Whether anything is currently pinned in the status bar.
@@ -116,13 +122,15 @@ extension SimDriver {
     /// two-appearance screenshot set out of one build.
     @discardableResult
     public func setAppearance(_ mode: String) async throws -> ActionResult {
-        let normalized = mode.trimmingCharacters(in: .whitespaces).lowercased()
-        guard normalized == "light" || normalized == "dark" else {
-            throw LoupeError.failed("appearance must be \"light\" or \"dark\", got \"\(mode)\"")
+        return try await withOperation {
+            let normalized = mode.trimmingCharacters(in: .whitespaces).lowercased()
+            guard normalized == "light" || normalized == "dark" else {
+                throw LoupeError.failed("appearance must be \"light\" or \"dark\", got \"\(mode)\"")
+            }
+            let ready = try await ensureReady()
+            try await Simctl.check(["ui", ready.device.udid, "appearance", normalized])
+            return ActionResult(message: "appearance set to \(normalized) on \(ready.device.name)")
         }
-        let ready = try await ensureReady()
-        try await Simctl.check(["ui", ready.device.udid, "appearance", normalized])
-        return ActionResult(message: "appearance set to \(normalized) on \(ready.device.name)")
     }
 
     /// Grants a privacy permission up front so a screenshot shows the feature
@@ -133,21 +141,25 @@ extension SimDriver {
     ///   `calendar`, `reminders`, `motion`, `media-library`, `siri`, or `all`.
     @discardableResult
     public func grantPrivacy(service: String, bundleID: String) async throws -> ActionResult {
-        let ready = try await ensureReady()
-        try await Simctl.check(["privacy", ready.device.udid, "grant", service, bundleID])
-        return ActionResult(message: "granted \(service) to \(bundleID)")
+        return try await withOperation {
+            let ready = try await ensureReady()
+            try await Simctl.check(["privacy", ready.device.udid, "grant", service, bundleID])
+            return ActionResult(message: "granted \(service) to \(bundleID)")
+        }
     }
 
     /// Resets a privacy permission back to "will prompt".
     /// - Parameter bundleID: `nil` resets the service for every app on the device.
     @discardableResult
     public func resetPrivacy(service: String, bundleID: String? = nil) async throws -> ActionResult {
-        let ready = try await ensureReady()
-        var args = ["privacy", ready.device.udid, "reset", service]
-        if let bundleID { args.append(bundleID) }
-        try await Simctl.check(args)
-        return ActionResult(
-            message: "reset \(service) for \(bundleID ?? "all apps") on \(ready.device.name)")
+        return try await withOperation {
+            let ready = try await ensureReady()
+            var args = ["privacy", ready.device.udid, "reset", service]
+            if let bundleID { args.append(bundleID) }
+            try await Simctl.check(args)
+            return ActionResult(
+                message: "reset \(service) for \(bundleID ?? "all apps") on \(ready.device.name)")
+        }
     }
 
     /// Adds photos, live photos, videos or contacts to the device's libraries —
@@ -155,17 +167,19 @@ extension SimDriver {
     /// predictable in a screenshot.
     @discardableResult
     public func addMedia(paths: [String]) async throws -> ActionResult {
-        guard !paths.isEmpty else { throw LoupeError.failed("addMedia needs at least one file") }
-        let ready = try await ensureReady()
-        let resolved = try paths.map { path -> String in
-            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                throw LoupeError.targetNotFound("no such media file: \(url.path)")
+        return try await withOperation {
+            guard !paths.isEmpty else { throw LoupeError.failed("addMedia needs at least one file") }
+            let ready = try await ensureReady()
+            let resolved = try paths.map { path -> String in
+                let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    throw LoupeError.targetNotFound("no such media file: \(url.path)")
+                }
+                return url.path
             }
-            return url.path
+            try await Simctl.check(["addmedia", ready.device.udid] + resolved)
+            return ActionResult(
+                message: "added \(resolved.count) item(s) to \(ready.device.name)")
         }
-        try await Simctl.check(["addmedia", ready.device.udid] + resolved)
-        return ActionResult(
-            message: "added \(resolved.count) item(s) to \(ready.device.name)")
     }
 }

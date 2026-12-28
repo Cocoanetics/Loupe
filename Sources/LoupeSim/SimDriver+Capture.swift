@@ -12,6 +12,10 @@ extension SimDriver {
     // and record live bounds around full-display captures; see Docs/simulator-audits.md.
 
     public func capture(_ options: CaptureOptions) async throws -> Capture {
+        try await withOperation { try await captureUnscoped(options) }
+    }
+
+    private func captureUnscoped(_ options: CaptureOptions) async throws -> Capture {
         let ready = try await ensureReady()
         var notes = ready.notes
 
@@ -49,11 +53,12 @@ extension SimDriver {
                                                reason: "selected display matches framebuffer")
             matched.profilePixels = frame.pixelSize
         }
-        return try capturedScreenshot(frame.png, options: options, ready: matched, notes: notes)
+        return try capturedScreenshot(frame.png, options: options, ready: matched, notes: notes, display: frame.display)
     }
 
     /// Shared finalization keeps full-display capture/crop semantics testable without simctl.
-    func capturedScreenshot(_ original: Data, options: CaptureOptions, ready: Ready, notes initialNotes: [String])
+    func capturedScreenshot(_ original: Data, options: CaptureOptions, ready: Ready, notes initialNotes: [String],
+                            display: SimulatorDisplay? = nil)
         throws -> Capture {
         var png = original
         var notes = initialNotes
@@ -70,6 +75,13 @@ extension SimDriver {
             width: Double(image.width) / ready.scale,
             height: Double(image.height) / ready.scale)
 
+        let fullPoints = Frame(x: 0, y: 0, width: pointSize.width, height: pointSize.height)
+        let context = SimulatorCaptureContext(
+            displayID: display?.displayId, displayUUID: display?.uniqueId, active: display?.active,
+            nativePixels: display.map { Frame(x: 0, y: 0, width: $0.nativeSize[0], height: $0.nativeSize[1]) },
+            framebufferPixels: Frame(x: 0, y: 0, width: Double(image.width), height: Double(image.height)),
+            displayPoints: fullPoints, scale: ready.scale, scaleVerified: verified,
+            scaleSource: ready.scaleVerification.source)
         var applied: CaptureCrop?
         if let region = options.regionInPoints(scale: ready.scale) {
             let cropped = try Self.crop(image, to: region, scale: ready.scale)
@@ -91,7 +103,7 @@ extension SimDriver {
             scale: ready.scale,
             target: targetDescription,
             notes: notes,
-            crop: applied)
+            crop: applied, simulatorContext: context)
     }
 
     /// A cropped screenshot and what it took to produce it.
@@ -153,6 +165,6 @@ extension SimDriver {
     /// asks XCUITest, which is the only thing that sees the whole tree. See
     /// ``Bridge``.
     public func describe(_ options: DescribeOptions) async throws -> [UINode] {
-        try await describeViaBridge(options)
+        try await withOperation { try await describeViaBridge(options) }
     }
 }

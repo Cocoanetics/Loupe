@@ -25,7 +25,9 @@ extension SimDriver {
         arguments: [String] = [],
         environment: [String: String] = [:]
     ) async throws -> ActionResult {
-        try await open(appOrBundleID, arguments: arguments, environment: environment, restart: true)
+        return try await withOperation {
+            try await open(appOrBundleID, arguments: arguments, environment: environment, restart: true)
+        }
     }
 
     /// Brings an app forward without restarting it — XCUI's `activate()`.
@@ -42,7 +44,9 @@ extension SimDriver {
         arguments: [String] = [],
         environment: [String: String] = [:]
     ) async throws -> ActionResult {
-        try await open(bundleID, arguments: arguments, environment: environment, restart: false)
+        return try await withOperation {
+            try await open(bundleID, arguments: arguments, environment: environment, restart: false)
+        }
     }
 
     private func open(
@@ -124,42 +128,48 @@ extension SimDriver {
     /// this is disclosure, not a silent no-op.
     @discardableResult
     public func terminate(bundleID: String) async throws -> ActionResult {
-        let ready = try await ensureReady()
-        let args = ["terminate", ready.device.udid, bundleID]
-        let output = try await Simctl.run(args)
-        if output.succeeded {
-            return ActionResult(message: "terminated \(bundleID)")
+        return try await withOperation {
+            let ready = try await ensureReady()
+            let args = ["terminate", ready.device.udid, bundleID]
+            let output = try await Simctl.run(args)
+            if output.succeeded {
+                return ActionResult(message: "terminated \(bundleID)")
+            }
+            if output.diagnostics.contains("found nothing to terminate") {
+                return ActionResult(message: "\(bundleID) was not running — nothing to terminate")
+            }
+            throw LoupeError.failed(Simctl.failureMessage(args: args, output: output))
         }
-        if output.diagnostics.contains("found nothing to terminate") {
-            return ActionResult(message: "\(bundleID) was not running — nothing to terminate")
-        }
-        throw LoupeError.failed(Simctl.failureMessage(args: args, output: output))
     }
 
     /// Installs a built `.app` bundle onto the device.
     /// - Returns: the standardized path and the bundle identifier read from its `Info.plist`.
     @discardableResult
     public func install(path: String) async throws -> (path: String, bundleID: String) {
-        let ready = try await ensureReady()
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-            isDirectory.boolValue
-        else {
-            throw LoupeError.targetNotFound("no app bundle at \(url.path)")
+        return try await withOperation {
+            let ready = try await ensureReady()
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                isDirectory.boolValue
+            else {
+                throw LoupeError.targetNotFound("no app bundle at \(url.path)")
+            }
+            // Read the identifier first: if Info.plist is unreadable the install would
+            // succeed and leave the caller with nothing to launch.
+            let bundleID = try Simctl.bundleIdentifier(atAppPath: url.path)
+            try await Simctl.check(["install", ready.device.udid, url.path])
+            return (url.path, bundleID)
         }
-        // Read the identifier first: if Info.plist is unreadable the install would
-        // succeed and leave the caller with nothing to launch.
-        let bundleID = try Simctl.bundleIdentifier(atAppPath: url.path)
-        try await Simctl.check(["install", ready.device.udid, url.path])
-        return (url.path, bundleID)
     }
 
     @discardableResult
     public func uninstall(bundleID: String) async throws -> ActionResult {
-        let ready = try await ensureReady()
-        try await Simctl.check(["uninstall", ready.device.udid, bundleID])
-        return ActionResult(message: "uninstalled \(bundleID) from \(ready.device.name)")
+        return try await withOperation {
+            let ready = try await ensureReady()
+            try await Simctl.check(["uninstall", ready.device.udid, bundleID])
+            return ActionResult(message: "uninstalled \(bundleID) from \(ready.device.name)")
+        }
     }
 
     // MARK: - Inventory
