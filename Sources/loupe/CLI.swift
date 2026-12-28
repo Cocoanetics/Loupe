@@ -281,7 +281,12 @@ struct ActionFlags: ParsableArguments {
             """)
     var set: [String] = []
 
-    @Option(name: .customLong("click"), help: "Click at x,y in target points. Repeatable.")
+    @Option(
+        name: .customLong("click"),
+        help: """
+            Click at a point: x,y (window points), screen:x,y (global screen points), \
+            px:x,y (window pixels) or n:x,y (fractions of the window, 0 to 1). Repeatable.
+            """)
     var click: [String] = []
 
     @Option(name: .customLong("type"), help: "Type text into the focused element. Repeatable.")
@@ -290,7 +295,9 @@ struct ActionFlags: ParsableArguments {
     @Option(name: .customLong("key"), help: "Press a key: return, tab, escape, up, cmd+s… Repeatable.")
     var key: [String] = []
 
-    @Option(name: .customLong("scroll"), help: "Scroll by dx,dy. Repeatable.")
+    @Option(
+        name: .customLong("scroll"),
+        help: "Scroll by dx,dy, or dx,dy@element to scroll inside an element (simulator). Repeatable.")
     var scroll: [String] = []
 
     @Option(name: .customLong("open"), help: "Open a URL or deep link in the target. Repeatable.")
@@ -313,39 +320,20 @@ struct ActionFlags: ParsableArguments {
         // get to the right place, put values in, then activate something. Pressing
         // before setting would submit an empty form — which is exactly the bug this
         // ordering was written to prevent.
+        // Values with a syntax go through the step parser, so a malformed one fails
+        // the command before anything runs instead of being dropped from it.
         var out: [UIAction] = []
         out += launch.map { .launch(Target.absoluteLocator($0)) }
         out += try open.map { UIAction.navigate(try EnvironmentInterpolation.expand($0)) }
-        out += try set.compactMap { pair -> UIAction? in
-            guard let equals = pair.firstIndex(of: "=") else { return nil }
-            return .setValue(
-                node: String(pair[pair.startIndex..<equals]),
-                value: try EnvironmentInterpolation.expand(String(pair[pair.index(after: equals)...])))
-        }
+        out += try set.map { try UIAction.parse(step: "set:\($0)") }
         out += try typeText.map { UIAction.type(try EnvironmentInterpolation.expand($0)) }
-        out += scroll.compactMap { spec in
-            guard let delta = Self.pair(spec) else { return nil }
-            return .scroll(dx: delta.first, dy: delta.second)
-        }
-        out += click.compactMap { spec in
-            guard let point = Self.pair(spec) else { return nil }
-            return .click(x: point.first, y: point.second, space: .windowPoints, viaCursor: false)
-        }
+        out += try scroll.map { try UIAction.parse(step: "scroll:\($0)") }
+        out += try click.map { try UIAction.parse(step: "click:\($0)") }
         out += press.map { .press(node: $0) }
         out += key.map { .key($0) }
         out += eval.map { .evaluate($0) }
         out += wait.map { .settle(timeout: $0) }
         return out
-    }
-
-    /// Two comma-separated numbers, or nil — malformed pairs are skipped rather
-    /// than aborting the whole run.
-    private static func pair(_ spec: String) -> (first: Double, second: Double)? {
-        let numbers = spec.split(separator: ",").compactMap {
-            Double($0.trimmingCharacters(in: .whitespaces))
-        }
-        guard numbers.count == 2 else { return nil }
-        return (numbers[0], numbers[1])
     }
 }
 

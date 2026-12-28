@@ -376,6 +376,8 @@ loupe act mac:MyApp --step 'click:n:0.5,0.33'       # fraction of the window
 loupe act mac:MyApp --step 'click:screen:1500,900'  # global screen points
 ```
 
+`--click` takes the same forms without the `click:`, e.g. `--click n:0.5,0.33`.
+
 **Use `n:` when working from a screenshot you were handed.** It is the only space
 that survives rescaling — and images delivered over MCP are downscaled to keep
 the token cost sane, so their pixels are neither window points nor capture
