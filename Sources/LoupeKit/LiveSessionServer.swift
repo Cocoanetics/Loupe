@@ -200,6 +200,13 @@ public final class LiveSessionServer: @unchecked Sendable {
                          socklen_t(MemoryLayout<timeval>.size)) == 0 else {
             throw LoupeError.failed("could not set response timeout")
         }
+        // A cancelled client is gone before its answer. That fails this one write;
+        // the default signal would end the session's whole process.
+        var noSignal: Int32 = 1
+        guard setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSignal,
+                         socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            throw LoupeError.failed("could not suppress SIGPIPE on the response")
+        }
         try data.withUnsafeBytes { raw in
             var sent = 0
             while sent < raw.count {
