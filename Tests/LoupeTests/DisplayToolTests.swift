@@ -1,9 +1,11 @@
 import Foundation
+import LoupeCore
 import LoupeKit
 import SwiftMCP
 import Testing
 
 @testable import LoupeMCP
+@testable import LoupeSim
 
 @Suite("Display selection over MCP")
 struct DisplayToolTests {
@@ -86,5 +88,45 @@ struct DisplayToolTests {
         #expect(explicit["display"] == .integer(3))
         #expect(explicit["target"] == .string("sim:booted"))
         #expect(LoupeHost.targetArguments(target, .default)["display"] == nil)
+    }
+
+    /// A host offering `loupe_capture` with these parameters, and the calls it gets.
+    private func client(offering parameters: [String]) -> (client: LoupeHostClient, calls: Locked<[String]>) {
+        let calls = Locked<[String]>([])
+        let properties = Dictionary(uniqueKeysWithValues: parameters.map { ($0, JSONValue.object([:])) })
+        let host = LoupeHost(url: URL(string: "http://127.0.0.1:9/mcp")!, toolPrefix: "ui_")
+        let client = LoupeHostClient(host: host, transport: { message in
+            guard case .request(let request) = message else { throw LoupeError.failed("not a request") }
+            calls.withLock { $0.append(request.method) }
+            // The tool is on the second page.
+            guard request.method == "tools/list" else { return .response(id: request.id, result: ["content": []]) }
+            guard request.params?.dictionaryValue?["cursor"] != nil else {
+                return .response(id: request.id, result: ["tools": [], "nextCursor": "more"])
+            }
+            return .response(id: request.id, result: ["tools": .array([.object([
+                "name": "ui_loupe_capture", "inputSchema": .object(["properties": .object(properties)])
+            ])])])
+        })
+        return (client, calls)
+    }
+
+    @Test func anOlderHostIsRefusedBeforeTheCall() async throws {
+        let target = try LoupeKit.Target.parse("sim:booted")
+        let selected = LoupeHost.targetArguments(target, .init(display: 99))
+        let old = client(offering: ["target"])
+        let message = await failure { _ = try await old.client.call("loupe_capture", selected) }
+        #expect(message?.contains("cannot select a display") == true)
+        #expect(old.calls.value == ["tools/list", "tools/list"], "the call itself must not be sent")
+        _ = try await old.client.call("loupe_capture", LoupeHost.targetArguments(target, .default))
+        #expect(old.calls.value.last == "tools/call", "without a display an older host works as before")
+        #expect(old.calls.value.count == 3)
+    }
+
+    @Test func aCurrentHostIsAskedOnce() async throws {
+        let target = try LoupeKit.Target.parse("sim:booted")
+        let selected = LoupeHost.targetArguments(target, .init(display: 3))
+        let current = client(offering: ["target", "display"])
+        for _ in 0..<2 { _ = try await current.client.call("loupe_capture", selected) }
+        #expect(current.calls.value == ["tools/list", "tools/list", "tools/call", "tools/call"])
     }
 }

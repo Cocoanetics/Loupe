@@ -359,6 +359,8 @@ and every app a script opens.
   display that is asked for, remembered or set by the session is refused before
   anything is captured.
 - **`mac:` and web targets** refuse the option.
+- **A session or `LOUPE_HOST` from an older Loupe** that cannot select a display is
+  refused before it captures or touches anything, rather than left to use another one.
 
 ### Clicking by coordinate
 

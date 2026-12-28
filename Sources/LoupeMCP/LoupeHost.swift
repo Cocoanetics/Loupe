@@ -156,9 +156,20 @@ public actor LoupeHostClient {
     private let host: LoupeHost
     private let proxy: MCPServerProxy
     private var connected = false
+    /// Stands in for the connection in tests.
+    private let transport: Transport?
+    /// Parameters of each tool the host offers, by its name there.
+    private var offered: [String: Set<String>]?
+
+    typealias Transport = @Sendable (JSONRPCMessage) async throws -> JSONRPCMessage
 
     public init(host: LoupeHost) {
+        self.init(host: host, transport: nil)
+    }
+
+    init(host: LoupeHost, transport: Transport?) {
         self.host = host
+        self.transport = transport
         self.proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: host.url, headers: host.headers)))
     }
 
@@ -170,35 +181,70 @@ public actor LoupeHostClient {
 
     /// Send a JSON-RPC request through untouched, which is how `loupe mcp` relays.
     func forward(_ message: JSONRPCMessage) async throws -> JSONRPCMessage {
+        if let transport { return try await transport(message) }
         try await ensureConnected()
         return try await proxy.send(message)
     }
 
     /// Call one of Loupe's tools on the host by its bare `loupe_*` name.
     public func call(_ tool: String, _ arguments: JSONDictionary = [:]) async throws -> LoupeHostReply {
-        let request = JSONRPCMessage.request(
-            id: .string(UUID().uuidString), method: "tools/call",
-            params: .object([
-                "name": .string(host.toolPrefix + tool), "arguments": .object(arguments)
-            ]))
-        let response = try await forward(request)
-        let result: JSONDictionary
-        switch response {
-            case .response(let data):
-                guard let dictionary = data.result?.dictionaryValue else {
-                    throw LoupeError.failed("host sent an unreadable answer to \(tool)")
-                }
-                result = dictionary
-            case .errorResponse(let failure):
-                throw LoupeError.failed("host refused \(tool): \(failure.error.message)")
-            default:
-                throw LoupeError.failed("host sent an unexpected answer to \(tool)")
-        }
+        if arguments["display"] != nil { try await requireDisplaySupport(tool) }
+        let result = try await request(
+            "tools/call", ["name": .string(host.toolPrefix + tool), "arguments": .object(arguments)], for: tool)
         let (joined, images) = Self.content(of: result)
         if result["isError"]?.boolValue == true {
             throw LoupeError.failed(joined.isEmpty ? "\(tool) failed on the host" : joined)
         }
         return LoupeHostReply(text: joined, images: images)
+    }
+
+    /// An older host ignores a parameter it does not know, so it would look at or act on
+    /// another display and report success. Asked once per connection, and only when a
+    /// display was requested.
+    private func requireDisplaySupport(_ tool: String) async throws {
+        let tools: [String: Set<String>]
+        if let offered { tools = offered } else { tools = try await listTools() }
+        offered = tools
+        guard tools[host.toolPrefix + tool]?.contains("display") == true else {
+            throw LoupeError.failed(
+                "the host at \(host.url.absoluteString) cannot select a display: its \(tool) has no such "
+                    + "parameter — update Loupe there, or omit --display")
+        }
+    }
+
+    private func listTools() async throws -> [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        var cursor: String?
+        repeat {
+            let page = try await request(
+                "tools/list", cursor.map { ["cursor": .string($0)] } ?? [:], for: "tools/list")
+            for entry in page["tools"]?.arrayValue ?? [] {
+                guard let tool = entry.dictionaryValue, let name = tool["name"]?.stringValue else { continue }
+                let schema = tool["inputSchema"]?.dictionaryValue
+                out[name] = Set((schema?["properties"]?.dictionaryValue ?? [:]).keys)
+            }
+            let next = page["nextCursor"]?.stringValue
+            // A host repeating its cursor must not keep this going forever.
+            cursor = next == cursor ? nil : next
+        } while cursor != nil
+        return out
+    }
+
+    private func request(_ method: String, _ params: JSONDictionary, for what: String) async throws
+        -> JSONDictionary {
+        let response = try await forward(
+            .request(id: .string(UUID().uuidString), method: method, params: .object(params)))
+        switch response {
+            case .response(let data):
+                guard let dictionary = data.result?.dictionaryValue else {
+                    throw LoupeError.failed("host sent an unreadable answer to \(what)")
+                }
+                return dictionary
+            case .errorResponse(let failure):
+                throw LoupeError.failed("host refused \(what): \(failure.error.message)")
+            default:
+                throw LoupeError.failed("host sent an unexpected answer to \(what)")
+        }
     }
 
     /// The text and images of a tool result's content blocks.
