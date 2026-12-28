@@ -58,6 +58,13 @@ extension LiveSessionServer {
         return try await body()
     }
 
+    /// The session checked its own default when it opened. An override is new to it, and
+    /// must not run a step that never looks at a display before being found wrong.
+    private func requireDisplay(of request: LiveSession.Request, on driver: any UIDriver) async throws {
+        guard request.display != nil else { return }
+        try await (driver as? SimDriver)?.requireSelectedDisplay()
+    }
+
     /// With `describe`, the tree that belongs to the picture comes along.
     private func capture(_ request: LiveSession.Request, on driver: any UIDriver) async throws
         -> LiveSession.Response {
@@ -78,6 +85,7 @@ extension LiveSessionServer {
             guard let action = request.action?.action else {
                 throw LoupeError.failed("unrecognized action")
             }
+            try await requireDisplay(of: request, on: driver)
             // Route through Loupe.perform so a session honors waitFor too.
             let result = try await Loupe.perform(action, on: driver)
             return LiveSession.Response(
@@ -89,6 +97,7 @@ extension LiveSessionServer {
             guard let action = step.action else { throw LoupeError.failed("unrecognized action") }
             return action
         }
+        try await requireDisplay(of: request, on: driver)
         let (results, shot) = try await Loupe.run(
             actions, on: driver, captureAfter: request.capture?.options)
         return LiveSession.Response(

@@ -62,6 +62,15 @@ extension SimDriver {
         return identifier
     }
 
+    /// Fail when the display this invocation names does not exist. Pictures and input
+    /// find out by themselves; launching an app or opening a link never looks.
+    /// An automatic selection asks nothing.
+    public func requireSelectedDisplay() async throws {
+        guard case .id = invocationSelection else { return }
+        let device = try await ensureReady().device
+        _ = try await captureIO.inventory(device.udid, 20).selected(invocationSelection, device: device.udid)
+    }
+
     var expectedContext: SimulatorCaptureContext? {
         guard let current = currentInvocation else {
             return nil
