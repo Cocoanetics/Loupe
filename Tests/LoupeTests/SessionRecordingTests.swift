@@ -191,11 +191,12 @@ private func waitForTheLimit(_ driver: FakeRecorder) async throws {
 }
 
 /// Polls actor state with a bounded timeout; gates, rather than delays, order the test.
+/// The bound only catches a hang: a busy CI runner can hold up every task for over 10 s.
 private func waitForRecorder(_ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let deadline = ContinuousClock.now + .seconds(60)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(10))
     }
     return false
 }

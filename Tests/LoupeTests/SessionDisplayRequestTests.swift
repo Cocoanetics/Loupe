@@ -104,7 +104,7 @@ struct SessionDisplayRequestTests {
         let server = LiveSessionServer(name: name, target: target, options: options, idleTimeout: 0)
         let serving = Task { try await server.run() }
         defer { LiveSession.remove(name) }
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !FileManager.default.fileExists(atPath: LiveSession.descriptorURL(name).path),
             ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(try LiveSession.load(name).display == 3)
