@@ -19,6 +19,12 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
         try Loupe.validateDisplay(display)
         self.descriptor = try LiveSession.load(name)
         self.display = display
+        // Before the first request: an older session would act on another display.
+        if let display, descriptor.selectsDisplay != true {
+            throw LoupeError.failed(
+                "live session '\(name)' was started by an older Loupe that cannot select display \(display) — "
+                    + "close and reopen it")
+        }
     }
 
     public var targetDescription: String { "@\(descriptor.name) → \(descriptor.target)" }
@@ -49,15 +55,9 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
         return (try image(in: response), nodes)
     }
 
-    /// The picture in a response. One of another display than was asked for comes
-    /// from a session too old to know the field, which drops it without a word.
     private func image(in response: LiveSession.Response) throws -> Capture {
         guard let wire = response.capture else {
             throw LoupeError.failed("live session returned no image")
-        }
-        if let display, wire.simulatorContext?.displayID != display {
-            throw LoupeError.failed(
-                "live session '\(descriptor.name)' did not capture display \(display) — close and reopen it")
         }
         return wire.capture
     }

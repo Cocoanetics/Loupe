@@ -43,10 +43,13 @@ public enum LiveSession {
         /// The simulator display the session was opened on, which a request that
         /// names none inherits. Nil means automatic.
         public var display: Int?
+        /// Written by a session that understands a request's `display`. One started by an
+        /// older build leaves it out, and would ignore the display without saying so.
+        public var selectsDisplay: Bool?
 
         public init(
             name: String, target: String, port: UInt16, token: String, pid: Int32,
-            startedAt: Date = Date(), display: Int? = nil
+            startedAt: Date = Date(), display: Int? = nil, selectsDisplay: Bool? = nil
         ) {
             self.name = name
             self.target = target
@@ -55,6 +58,7 @@ public enum LiveSession {
             self.pid = pid
             self.startedAt = startedAt
             self.display = display
+            self.selectsDisplay = selectsDisplay
         }
 
         /// A session whose process is gone is a stale file, not a session.

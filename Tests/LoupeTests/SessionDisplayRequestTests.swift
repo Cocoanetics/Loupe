@@ -48,6 +48,45 @@ struct SessionDisplayRequestTests {
         #expect(harness.displays == threes + ones || harness.displays == ones + threes)
     }
 
+    /// Opening a link is one of the steps that never look at a display. The fixture
+    /// device does not exist, so reaching simctl would fail with its own message.
+    @Test func anUnknownOverrideIsRefusedBeforeAnyStep() async throws {
+        let harness = try DisplayHarness()
+        let driver = harness.driver()
+        let server = LiveSessionServer(name: "s", target: target)
+        let step = LiveSession.ActionWire(.navigate("myapp://settings"))
+        for request in [
+            LiveSession.Request(token: "", verb: "act", action: step, display: 99),
+            LiveSession.Request(token: "", verb: "act", capture: Self.still, display: 99, actions: [step])
+        ] {
+            let message = await failure { _ = try await server.respond(to: request, on: driver) }
+            #expect(message == "simulator fixture has no display 99; available IDs: 1, 3")
+        }
+        #expect(harness.displays.isEmpty)
+        let queries = harness.fixture.state.value.queries
+        _ = try await server.respond(to: batch(1, display: nil), on: driver)
+        #expect(harness.fixture.state.value.queries == queries, "no display asked for, none looked up")
+    }
+
+    @Test func anOlderSessionIsRefusedBeforeItIsSentAnything() async throws {
+        let name = "display-\(UUID())"
+        // Port 1 refuses connections, which would drop the descriptor.
+        try LiveSession.save(.init(
+            name: name, target: "sim:fixture", port: 1, token: "t", pid: ProcessInfo.processInfo.processIdentifier))
+        defer { LiveSession.remove(name) }
+        let session = Target(surface: .live, locator: name)
+        let options = Loupe.Options(display: 3)
+        for work in [
+            { _ = try await Loupe.act(session, actions: [.press(node: "Save")], options: options) },
+            { _ = try await Loupe.describe(session, options: options) },
+            { _ = try await Loupe.capture(session, options: options) }
+        ] as [() async throws -> Void] {
+            #expect(await failure(work)?.contains("older Loupe that cannot select display 3") == true)
+        }
+        #expect(FileManager.default.fileExists(atPath: LiveSession.descriptorURL(name).path))
+        #expect(throws: Never.self) { try LiveSessionDriver(name: name) }
+    }
+
     @Test func aStepNobodyKnowsStopsTheBatchBeforeItStarts() async throws {
         let harness = try DisplayHarness()
         var request = batch(2, display: 3)

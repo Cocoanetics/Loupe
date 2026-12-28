@@ -122,7 +122,8 @@ public final class LiveSessionServer: @unchecked Sendable {
         try LiveSession.save(
             LiveSession.Descriptor(
                 name: name, target: target.description, port: port, token: token,
-                pid: ProcessInfo.processInfo.processIdentifier, display: options.display))
+                pid: ProcessInfo.processInfo.processIdentifier, display: options.display,
+                selectsDisplay: true))
         FileHandle.standardError.write(
             Data("loupe: session '\(name)' listening on 127.0.0.1:\(port)\n".utf8))
     }
