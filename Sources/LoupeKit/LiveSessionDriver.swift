@@ -102,14 +102,19 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
 
     /// Ends the recording the session holds and returns what it filmed.
     public func stopRecording() async throws -> RecordingResult {
-        let response = try await send(LiveSession.Request(token: descriptor.token, verb: "record-stop"))
+        // Ctrl-C is how a recording ends, so this runs in a task already cancelled.
+        let response = try await send(
+            LiveSession.Request(token: descriptor.token, verb: "record-stop"), cancellable: false)
         guard let wire = response.recording else {
             throw LoupeError.failed("live session returned no recording")
         }
         return wire.result
     }
 
-    private func send(_ request: LiveSession.Request) async throws -> LiveSession.Response {
+    /// - Parameter cancellable: False for a request whose answer the caller needs even
+    ///   when cancelled, because the session holds something only it can release.
+    private func send(_ request: LiveSession.Request, cancellable: Bool = true) async throws
+        -> LiveSession.Response {
         let socketFD = try connectToSession()
         defer { close(socketFD) }
 
@@ -137,7 +142,7 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
-            try Task.checkCancellation()
+            if cancellable { try Task.checkCancellation() }
             let bytesRead = read(socketFD, &buffer, buffer.count)
             if bytesRead < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
                 await Task.yield()
@@ -193,10 +198,13 @@ extension LiveSessionDriver: RecordingDriver {
     public var cropsRegionAtSource: Bool { true }
 
     public func startRecording(to url: URL, options: RecordOptions) async throws -> any RecordingHandle {
+        // Abandoning this would leave the session filming with nobody to stop it. The
+        // caller gets its handle, notices the cancellation next, and stops properly.
         _ = try await send(
             LiveSession.Request(
                 token: descriptor.token, verb: "record-start",
-                record: LiveSession.RecordWire(url: url, options: options), display: display))
+                record: LiveSession.RecordWire(url: url, options: options), display: display),
+            cancellable: false)
         return Handle(driver: self)
     }
 
