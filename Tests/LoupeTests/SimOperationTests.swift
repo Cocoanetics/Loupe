@@ -96,3 +96,34 @@ struct SimOperationTests {
         }
     }
 }
+
+extension SimOperationTests {
+    @Test func enclosingDriverLeaseSurvivesAnotherDriverScope() async throws {
+        let images = try [1: SimDisplayRecordings.png()]
+        let fixture = try SimScreenshotFixture(images: images)
+        let first = fixture.driver()
+        let second = SimDriver()
+        first.ready.value = .init(device: SimDisplayRecordings.device, scale: 3,
+            scaleVerification: .init(verified: true, source: "fixture", reason: "fixture"),
+            profilePixels: nil, notes: [])
+        let expected = try await first.capture(.init(settle: false)).simulatorContext
+        try await Deadline.run(seconds: 2, "A to B to A nesting") {
+            try await first.withOperation(displayID: 1, expectedContext: expected) {
+                try await second.withOperation(displayID: 3) {
+                    let capture = try await first.capture(.init(settle: false))
+                    #expect(capture.simulatorContext?.displayID == 1)
+                    #expect(first.expectedContext == expected)
+                    if case .id(3) = second.invocationSelection {} else { Issue.record("second override lost") }
+                }
+                #expect(first.expectedContext == expected)
+            }
+        }
+        try await first.withOperation {
+            #expect(first.expectedContext == nil)
+            if case .automatic = first.invocationSelection {} else { Issue.record("first override leaked") }
+        }
+        try await second.withOperation {
+            if case .automatic = second.invocationSelection {} else { Issue.record("second override leaked") }
+        }
+    }
+}

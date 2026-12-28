@@ -43,20 +43,24 @@ extension SimDriver {
         let expected: SimulatorCaptureContext?
     }
 
-    @TaskLocal static var invocation: Invocation?
+    @TaskLocal static var invocations: [Invocation] = []
+
+    private var currentInvocation: Invocation? {
+        Self.invocations.last { $0.driver == ObjectIdentifier(self) && $0.lease.active.value }
+    }
 
     var invocationSelection: SimulatorDisplaySelection {
-        guard let current = Self.invocation, current.driver == ObjectIdentifier(self), current.lease.active.value else {
+        guard let current = currentInvocation else {
             return displaySelection
         }
         return current.selection
     }
 
     var expectedContext: SimulatorCaptureContext? {
-        guard let current = Self.invocation, current.driver == ObjectIdentifier(self), current.lease.active.value else {
+        guard let current = currentInvocation else {
             return nil
         }
-        return Self.invocation?.expected
+        return current.expected
     }
 
     /// Groups action resolution, delivery and resulting captures without changing
@@ -65,11 +69,11 @@ extension SimDriver {
     public func withOperation<T>(displayID: Int? = nil, expectedContext: SimulatorCaptureContext? = nil,
                                  _ body: () async throws -> T) async throws -> T {
         if let displayID, displayID <= 0 { throw LoupeError.failed("simctl display ID must be positive") }
-        if let current = Self.invocation, current.driver == ObjectIdentifier(self), current.lease.active.value {
+        if let current = currentInvocation {
             let nested = Invocation(lease: current.lease, driver: current.driver,
                                     selection: displayID.map(SimulatorDisplaySelection.id) ?? current.selection,
                                     expected: expectedContext ?? current.expected)
-            return try await Self.$invocation.withValue(nested) { try await body() }
+            return try await Self.$invocations.withValue(Self.invocations + [nested]) { try await body() }
         }
         try await operationGate.acquire()
         let lease = Lease()
@@ -78,7 +82,7 @@ extension SimDriver {
             let invocation = Invocation(lease: lease, driver: ObjectIdentifier(self),
                                         selection: displayID.map(SimulatorDisplaySelection.id) ?? displaySelection,
                                         expected: expectedContext)
-            let result = try await Self.$invocation.withValue(invocation) { try await body() }
+            let result = try await Self.$invocations.withValue(Self.invocations + [invocation]) { try await body() }
             lease.active.value = false
             await operationGate.release()
             return result
