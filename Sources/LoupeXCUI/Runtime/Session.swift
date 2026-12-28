@@ -19,6 +19,8 @@ public actor XCUISession {
     private var drivers: [String: any UIDriver] = [:]
     private var ownedDrivers: [any UIDriver] = []
     private let options: Loupe.Options
+    /// See ``ScriptRequest/defaultTargetDisplay``.
+    private let displayDefault: (target: String, display: Int)?
     private let driverFactory: DriverFactory
     /// Retained with drivers until their native producers and cleanup finish.
     private let workScope: Deadline.WorkScope?
@@ -37,12 +39,17 @@ public actor XCUISession {
 
     public init(options: Loupe.Options = .default) {
         self.options = options
+        self.displayDefault = nil
         self.driverFactory = Self.makeDriver
         self.workScope = nil
     }
 
-    init(options: Loupe.Options, driverFactory: @escaping DriverFactory, workScope: Deadline.WorkScope? = nil) {
+    init(
+        options: Loupe.Options, driverFactory: @escaping DriverFactory, workScope: Deadline.WorkScope? = nil,
+        displayDefault: (target: String, display: Int)? = nil
+    ) {
         self.options = options
+        self.displayDefault = displayDefault
         self.driverFactory = driverFactory
         self.workScope = workScope
     }
@@ -71,6 +78,10 @@ public actor XCUISession {
     func driver(for target: Target) async throws -> any UIDriver {
         let key = target.description
         if let existing = drivers[key] { return existing }
+        var options = options
+        if options.display == nil, let displayDefault, displayDefault.target == key {
+            options.display = displayDefault.display
+        }
         let driver = try await driverFactory(target, options)
         // Preparation can itself abandon native work or fail. Own the driver
         // before it starts so neither path loses the required shutdown.

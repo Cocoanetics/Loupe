@@ -92,19 +92,25 @@ public struct ScriptRequest: Sendable {
     public var options: Loupe.Options
     /// Where `screenshot().attach(named:)` images are written.
     public var attachmentDirectory: URL?
+    /// A simulator display remembered together with `defaultTarget`. It applies to
+    /// that target alone, where `options.display` applies to every app the script
+    /// opens and wins over this one.
+    public var defaultTargetDisplay: Int?
 
     public init(
         source: String,
         fileName: String = "<script>",
         defaultTarget: Target? = nil,
         options: Loupe.Options = .default,
-        attachmentDirectory: URL? = nil
+        attachmentDirectory: URL? = nil,
+        defaultTargetDisplay: Int? = nil
     ) {
         self.source = source
         self.fileName = fileName
         self.defaultTarget = defaultTarget
         self.options = options
         self.attachmentDirectory = attachmentDirectory
+        self.defaultTargetDisplay = defaultTargetDisplay
     }
 }
 
@@ -146,7 +152,8 @@ public enum LoupeScript {
         let runner = ScriptRunner(
             options: request.options,
             defaultTarget: request.defaultTarget,
-            attachmentDirectory: request.attachmentDirectory)
+            attachmentDirectory: request.attachmentDirectory,
+            defaultTargetDisplay: request.defaultTargetDisplay)
 
         let started = Date()
         let (outcome, timedOut) = await withTimeout(timeout) {
