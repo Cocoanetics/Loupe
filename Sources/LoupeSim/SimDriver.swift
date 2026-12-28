@@ -38,6 +38,8 @@ public final class SimDriver: AppLaunchingDriver {
     /// an actor.
     let ready = Locked<Ready?>(nil)
 
+    let operationGate = SimulatorOperationGate()
+
     let displaySelection: SimulatorDisplaySelection
     let captureIO: SimulatorCaptureIO
     // Only the capability is sticky. Active state is queried before each frame.
@@ -76,6 +78,13 @@ public final class SimDriver: AppLaunchingDriver {
         self.captureIO = .live
     }
 
+    public init(deviceLocator: String = "booted", displayID: Int?) throws {
+        if let displayID, displayID <= 0 { throw LoupeError.failed("simctl display ID must be positive") }
+        self.deviceLocator = deviceLocator
+        self.displaySelection = displayID.map(SimulatorDisplaySelection.id) ?? .automatic
+        self.captureIO = .live
+    }
+
     init(deviceLocator: String = "booted", displaySelection: SimulatorDisplaySelection = .automatic,
          captureIO: SimulatorCaptureIO) {
         self.deviceLocator = deviceLocator
@@ -96,7 +105,7 @@ public final class SimDriver: AppLaunchingDriver {
     /// ``perform(_:)`` call it themselves, so a caller that goes straight to a
     /// screenshot still gets a booted device.
     public func prepare() async throws {
-        _ = try await ensureReady()
+        try await withOperation { _ = try await ensureReady() }
     }
 
     /// Deliberately a no-op: Loupe never shuts a simulator down.

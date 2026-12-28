@@ -4,25 +4,31 @@ import LoupeCore
 extension SimDriver {
     /// Read device orientation and any selected app observations without activating that app.
     public func orientation(timeout: TimeInterval = 10) async throws -> SimulatorOrientationResult {
-        try Self.validateOrientationTimeout(timeout)
-        let bridge = try await bridge()
-        return try await bridge.orientation(nil, timeout: timeout)
+        return try await withOperation {
+            try Self.validateOrientationTimeout(timeout)
+            let bridge = try await bridge()
+            return try await bridge.orientation(nil, timeout: timeout)
+        }
     }
 
     public func setOrientation(
         _ orientation: SimulatorOrientation, timeout: TimeInterval = 10
     ) async throws -> SimulatorOrientationResult {
-        try Self.validateOrientationTimeout(timeout)
-        let bridge = try await bridge()
-        return try await bridge.orientation(orientation, timeout: timeout)
+        return try await withOperation {
+            try Self.validateOrientationTimeout(timeout)
+            let bridge = try await bridge()
+            return try await bridge.orientation(orientation, timeout: timeout)
+        }
     }
 
     /// Validate strings before preparing, booting, or otherwise touching a device.
     public func setOrientation(
         _ value: String, timeout: TimeInterval = 10
     ) async throws -> SimulatorOrientationResult {
-        let orientation = try SimulatorOrientation(value)
-        return try await setOrientation(orientation, timeout: timeout)
+        return try await withOperation {
+            let orientation = try SimulatorOrientation(value)
+            return try await setOrientation(orientation, timeout: timeout)
+        }
     }
 
     public static func validateOrientationTimeout(_ timeout: TimeInterval) throws {

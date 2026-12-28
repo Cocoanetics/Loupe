@@ -136,7 +136,7 @@ public struct Capture: Sendable {
     /// The crop that was applied, when ``CaptureOptions/region`` was set — after
     /// clipping, so it says what the image actually shows.
     public var crop: CaptureCrop?
-
+    public let simulatorContext: SimulatorCaptureContext?
     public init(
         png: Data,
         pointSize: CGSize,
@@ -144,7 +144,8 @@ public struct Capture: Sendable {
         target: String,
         timestamp: Date = Date(),
         notes: [String] = [],
-        crop: CaptureCrop? = nil
+        crop: CaptureCrop? = nil,
+        simulatorContext: SimulatorCaptureContext? = nil
     ) {
         self.png = png
         self.pointSize = pointSize
@@ -153,8 +154,8 @@ public struct Capture: Sendable {
         self.timestamp = timestamp
         self.notes = notes
         self.crop = crop
+        self.simulatorContext = simulatorContext
     }
-
     public var pixelSize: CGSize {
         CGSize(width: pointSize.width * scale, height: pointSize.height * scale)
     }

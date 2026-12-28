@@ -34,7 +34,10 @@ extension SimDriver {
     /// Once discovered, selection is refreshed before *every* actual screenshot.
     func rawScreenshot(_ device: SimulatorDevice, deadline: Date? = nil) async throws -> SimulatorScreenshotFrame {
         try Task.checkCancellation()
-        if case .id = displaySelection { needsDisplaySelection.value = true }
+        let deadline = [deadline, Bridge.observationDeadline].compactMap { $0 }.min()
+        if case .id = invocationSelection {
+            return try await selectedScreenshot(device, deadline: deadline)
+        }
         if needsDisplaySelection.value {
             return try await selectedScreenshot(device, deadline: deadline)
         }
@@ -49,7 +52,7 @@ extension SimDriver {
     private func selectedScreenshot(_ device: SimulatorDevice, deadline: Date?) async throws
         -> SimulatorScreenshotFrame {
         let inventory = try await captureIO.inventory(device.udid, remaining(deadline, maximum: 20))
-        let selected = try inventory.selected(displaySelection, device: device.udid)
+        let selected = try inventory.selected(invocationSelection, device: device.udid)
         return try await screenshot(device, display: selected, deadline: deadline)
     }
 

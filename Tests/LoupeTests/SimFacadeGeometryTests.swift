@@ -59,3 +59,28 @@ extension SimGeometryTests {
         #expect(explicit?.id == "control")
     }
 }
+
+extension SimGeometryTests {
+    @Test(arguments: [1, 2])
+    func hitTestingRetriesWholeObservationOnce(_ transitions: Int) async throws {
+        let fixture = GeometryFixture()
+        fixture.transitionsAfterDescribe.value = transitions
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge)
+        var options = Loupe.Options()
+        options.driverFactory = { _, _ in driver }
+        do {
+            let node = try await Loupe.elementAt(Target(surface: .sim, locator: "fixture"),
+                                                x: 620, y: 380, space: .screenPoints, options: options)
+            #expect(transitions == 1)
+            #expect(node?.id == "control")
+        } catch {
+            #expect(transitions == 2)
+            #expect(String(describing: error).contains("capture and describe again"))
+        }
+        #expect(fixture.paths.value.filter { $0 == "/describe" }.count == 2)
+        #expect(fixture.geometryReads.value == 4)
+        #expect(fixture.actualTouches.value == 0)
+    }
+}

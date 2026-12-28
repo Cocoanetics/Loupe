@@ -65,3 +65,47 @@ private struct FacadeCaptureDriver: UIDriver {
     func describe(_ options: DescribeOptions) async throws -> [UINode] { nodes }
     func perform(_ action: UIAction) async throws -> ActionResult { throw LoupeError.failed("unused") }
 }
+
+extension SimGeometryTests {
+    @Test(arguments: [1, 2])
+    func annotationsRetryImageTreeAndConversionTogether(_ transitions: Int) async throws {
+        let fixture = GeometryFixture()
+        fixture.transitionsAfterDescribe.value = transitions
+        let png = try SimDisplayRecordings.png(width: 2048, height: 2732)
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge, screenshot: png)
+        var options = Loupe.Options()
+        options.driverFactory = { _, _ in driver }
+        do {
+            let result = try await Loupe.annotatedCapture(Target(surface: .sim, locator: "fixture"),
+                                                         options: options, capture: .init(settle: false))
+            #expect(transitions == 1)
+            #expect(result.capture.simulatorContext?.generation?.revision == 2)
+        } catch {
+            #expect(transitions == 2)
+            #expect(String(describing: error).contains("capture and describe again"))
+        }
+        #expect(fixture.screenshotCount.value == 2)
+        #expect(fixture.paths.value.filter { $0 == "/describe" }.count == 2)
+    }
+
+    @Test func expectedCaptureRejectsABAAndRawContextBeforeTouch() async throws {
+        let fixture = GeometryFixture()
+        let png = try SimDisplayRecordings.png(width: 2048, height: 2732)
+        let bridge = fixture.bridge()
+        defer { bridge.session.invalidateAndCancel() }
+        let driver = fixture.driver(connection: bridge, screenshot: png)
+        let paired = try await driver.contextualCapture(.init(settle: false))
+        let raw = try await driver.capture(.init(settle: false))
+        fixture.contextGeneration.value += 2
+        for context in [paired.capture.simulatorContext, raw.simulatorContext] {
+            await #expect(throws: LoupeError.self) {
+                try await driver.withOperation(expectedContext: context) {
+                    _ = try await driver.perform(.click(x: 620, y: 380, space: .screenPoints, viaCursor: false))
+                }
+            }
+        }
+        #expect(fixture.actualTouches.value == 0)
+    }
+}

@@ -51,3 +51,41 @@ struct SimCaptureGeometryTests {
         #expect(fullAgain.crop == nil)
     }
 }
+
+extension SimCaptureGeometryTests {
+    @Test(arguments: [RegionUnits.points, .pixels])
+    func foldDuringSettlingRetainsUncroppedFinalContext(_ units: RegionUnits) async throws {
+        let images = try [1: SimDisplayRecordings.png(), 3: SimDisplayRecordings.png(width: 2853, height: 2007)]
+        let fixture = try SimScreenshotFixture(recordings: ["closed", "open", "half-open"], images: images)
+        let driver = fixture.driver()
+        driver.needsDisplaySelection.value = true
+        driver.ready.value = .init(device: SimDisplayRecordings.device, scale: 2,
+            scaleVerification: .init(verified: true, source: "old", reason: "old"), profilePixels: nil, notes: [])
+        let region = units == .points ? Frame(x: 10, y: 20, width: 100, height: 80)
+            : Frame(x: 30, y: 60, width: 300, height: 240)
+        let shot = try await driver.capture(.init(region: region, regionUnits: units, settle: true, settleTimeout: 2))
+        let context = try #require(shot.simulatorContext)
+        #expect(context.displayID == 3)
+        #expect(context.framebufferPixels == Frame(x: 0, y: 0, width: 2853, height: 2007))
+        #expect(context.nativePixels == Frame(x: 0, y: 0, width: 2007, height: 2853))
+        #expect(context.displayPoints == Frame(x: 0, y: 0, width: 951, height: 669))
+        #expect(context.scale == 3 && context.scaleVerified)
+        #expect(context.generation == nil)
+        #expect(shot.pointSize == CGSize(width: 100, height: 80))
+        #expect(shot.crop?.points == Frame(x: 10, y: 20, width: 100, height: 80))
+        #expect(driver.liveBridge.value == nil)
+        let data = try JSONEncoder().encode(context)
+        #expect(try JSONDecoder().decode(SimulatorCaptureContext.self, from: data) == context)
+    }
+
+    @Test func inactivePanelRawCaptureHasNoInteractiveGeneration() async throws {
+        let fixture = try SimScreenshotFixture(recordings: ["open"], images: [1: SimDisplayRecordings.png()])
+        let driver = fixture.driver(selection: .id(1))
+        driver.ready.value = .init(device: SimDisplayRecordings.device, scale: 3,
+            scaleVerification: .init(verified: true, source: "old", reason: "old"), profilePixels: nil, notes: [])
+        let shot = try await driver.capture(.init(settle: false))
+        #expect(shot.simulatorContext?.active == false)
+        #expect(shot.simulatorContext?.generation == nil)
+        #expect(driver.liveBridge.value == nil)
+    }
+}

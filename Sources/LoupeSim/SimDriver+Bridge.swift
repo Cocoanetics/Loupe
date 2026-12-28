@@ -5,6 +5,12 @@ extension SimDriver {
 
     /// The bridge for this driver's device, started on first use.
     func bridge(displayScoped: Bool = false) async throws -> Bridge {
+        if displayScoped, let context = expectedContext {
+            guard context.active != false, context.scaleVerified, context.generation != nil else {
+                throw LoupeError.failed(
+                    "inactive or unverified capture context; capture and describe again before input")
+            }
+        }
         let device = try await ensureReady().device
         let selection: Data?
         if displayScoped { selection = try await bridgeDisplay(on: device.udid) } else { selection = nil }
@@ -17,8 +23,10 @@ extension SimDriver {
     /// Reject before starting a runner. Inventory includes inactive panels, unlike
     /// XCUIScreen's active-only list; a closed Duo is still a multi-display device.
     func bridgeDisplay(on udid: String) async throws -> Data {
-        let inventory = try await captureIO.inventory(udid, 20)
-        let selected = try inventory.selected(displaySelection, device: udid)
+        let budget = min(20, Bridge.observationDeadline?.timeIntervalSinceNow ?? 20)
+        guard budget > 0 else { throw LoupeError.timeout("simulator observation deadline expired") }
+        let inventory = try await captureIO.inventory(udid, budget)
+        let selected = try inventory.selected(invocationSelection, device: udid)
         let mapping = SimulatorDisplayMapping(simulatorID: udid, selected: selected,
             bundleID: "", generation: .init(epoch: UUID(), revision: 0), continuousObservation: false)
         guard inventory.displays.count == 1, selected.active else {

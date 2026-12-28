@@ -16,6 +16,8 @@ final class GeometryFixture: Sendable {
     }
     let actualTouches = Locked(0)
     let changeAfterDescribe = Locked(false)
+    let transitionsAfterDescribe = Locked(0)
+    let screenshotCount = Locked(0)
     let changeBetweenReads = Locked(false)
     let changeBeforeDelivery = Locked(false)
     private let issuedContexts = Locked<[String: Int]>([:])
@@ -47,7 +49,7 @@ final class GeometryFixture: Sendable {
         return Bridge(udid: udid, port: 1234, token: "test", session: URLSession(configuration: config))
     }
 
-    func driver(connection: Bridge) -> SimDriver {
+    func driver(connection: Bridge, screenshot: Data? = nil) -> SimDriver {
         var captureIO = SimulatorCaptureIO.live
         captureIO.inventory = { _, _ in
             try SimulatorDisplayInventory(data: JSONSerialization.data(withJSONObject: [
@@ -55,6 +57,13 @@ final class GeometryFixture: Sendable {
                 "result": ["displays": [["displayId": 1, "uniqueId": "AA025454-BDC2-4CC0-B918-6DDEFC486E6C",
                     "active": true, "nativeSize": [2048, 2732], "pointScale": 2, "currentOrientation": "rot0"]]]
             ]))
+        }
+        if let screenshot {
+            captureIO.run = { [self] args, _ in
+                screenshotCount.withLock { $0 += 1 }
+                try screenshot.write(to: URL(fileURLWithPath: #require(args.last)))
+                return Simctl.Output(status: 0, out: "", err: "")
+            }
         }
         let driver = SimDriver(deviceLocator: udid, captureIO: captureIO)
         driver.liveBridge.value = connection
@@ -104,6 +113,10 @@ final class GeometryFixture: Sendable {
             if expireTokensOnDescribe.value { tokenGeneration.value += 1 }
             result = ["roots": try describedRoots(), "displayContext": displayContext]
             if changeAfterDescribe.value { contextGeneration.value += 2 }
+            if transitionsAfterDescribe.value > 0 {
+                transitionsAfterDescribe.value -= 1
+                contextGeneration.value += 2
+            }
         } else if path == "/health" {
             result = ["bundleID": "fixture.app", "protocolVersion": Bridge.protocolVersion,
                       "capabilities": Array(Bridge.requiredCapabilities), "runnerRevision": Bridge.runnerRevision]

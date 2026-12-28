@@ -5,6 +5,10 @@ extension SimDriver {
     // MARK: - Perform
 
     public func perform(_ action: UIAction) async throws -> ActionResult {
+        try await withOperation { try await performUnscoped(action) }
+    }
+
+    private func performUnscoped(_ action: UIAction) async throws -> ActionResult {
         let device = try await ensureReady().device
 
         switch action {

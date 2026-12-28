@@ -87,6 +87,12 @@ public enum Loupe {
         let driver = try await MainActor.run { try Self.driver(for: target, options: options) }
         let work = Deadline.WorkScope()
         return try await work.run(cleanup: { await driver.shutdown() }, {
+            if let simulator = driver as? SimDriver {
+                return try await simulator.withOperation {
+                    try await driver.prepare()
+                    return try await body(driver)
+                }
+            }
             try await driver.prepare()
             return try await body(driver)
         })
@@ -188,14 +194,22 @@ public enum Loupe {
         maxElements: Int = 40
     ) async throws -> AnnotatedCapture {
         try await withDriver(target, options: options) { driver in
-            let shot = try await driver.capture(captureOptions)
+            let shot: Capture
+            let roots: [UINode]
+            let describe = DescribeOptions(maxDepth: 32, interestingOnly: false, filter: filter)
+            if let simulator = driver as? SimDriver {
+                let observation = try await simulator.contextualCapture(captureOptions, describe: describe)
+                shot = observation.capture
+                roots = observation.description.roots
+            } else {
+                shot = try await driver.capture(captureOptions)
+                roots = try await driver.describe(describe)
+            }
             // interestingOnly would drop exactly the elements this exists for. An
             // unlabelled button is still a real AX element with a role, a frame and
             // AXPress — it just has no name to match on, which is the usual shape of
             // "this app has poor accessibility". Filtering by actionability below
             // keeps those and drops the layout scaffolding.
-            let roots = try await driver.describe(
-                DescribeOptions(maxDepth: 32, interestingOnly: false, filter: filter))
             let all = roots.flatMap { $0.flattened() }
 
             // Only things worth touching, and only things actually visible: boxing
@@ -251,15 +265,18 @@ public enum Loupe {
         options: Options = .default
     ) async throws -> UINode? {
         try await withDriver(target, options: options) { driver in
-            let roots = try await driver.describe(
-                DescribeOptions(maxDepth: 32, interestingOnly: false))
+            let describe = DescribeOptions(maxDepth: 32, interestingOnly: false)
+            let roots: [UINode]
             let point: (x: Double, y: Double)
             if let simulator = driver as? SimDriver {
                 // XCUI frames stay in screen space. Resolve against the actual
                 // selected window and current scale, never the application root.
-                let screen = try await simulator.screenPoint(x: x, y: y, space: space)
+                let observation = try await simulator.contextualDescribe(describe)
+                roots = observation.roots
+                let screen = try simulator.contextualPoint(x: x, y: y, space: space, description: observation)
                 point = (screen.x, screen.y)
             } else {
+                roots = try await driver.describe(describe)
                 let origin: Frame? =
                     target.surface == .mac ? roots.first(where: { $0.role == "window" })?.frame : nil
                 let window = origin ?? roots.first?.frame ?? Frame(x: 0, y: 0, width: 0, height: 0)

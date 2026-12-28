@@ -85,24 +85,26 @@ extension SimDriver {
     /// Resolve input exactly as a simulator click does, against fresh geometry.
     /// The result shares the screen-point space of raw XCUI element frames.
     public func screenPoint(x: Double, y: Double, space: CoordinateSpace) async throws -> CGPoint {
-        let geometry = try await inputGeometry(via: bridge(displayScoped: true))
-        return try devicePoint(x: x, y: y, space: space, geometry: geometry)
+        try await withOperation {
+            let geometry = try await inputGeometry(via: bridge(displayScoped: true))
+            return try devicePoint(x: x, y: y, space: space, geometry: geometry)
+        }
     }
 
     /// Reads a specific app without changing the bridge's selection or activating it.
     /// No geometry is cached: external rotation/resizing is observed on every call.
     public func geometry(bundleID: String? = nil) async throws -> SimulatorGeometry {
-        try await bridge(displayScoped: true).geometry(bundleID: bundleID)
+        try await withOperation { try await bridge(displayScoped: true).geometry(bundleID: bundleID) }
     }
 
     /// With an element, the window is the one that holds it, and the runner refuses input once
     /// the element has moved or gone.
     func inputGeometry(via bridge: Bridge, element: LocatedElement? = nil) async throws -> SimulatorGeometry {
         let first = try await bridge.geometry(element: element)
-        try first.displayContext.requireSupportedInput()
+        try requireExpected(first)
         try await Task.sleep(for: .milliseconds(100))
         let latest = try await bridge.geometry(element: element)
-        try latest.displayContext.requireSupportedInput()
+        try requireExpected(latest)
         guard first.signature == latest.signature, first.displayContext == latest.displayContext else {
             throw LoupeError.failed("simulator geometry is transitioning; retry after the window settles")
         }

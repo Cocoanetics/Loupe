@@ -61,11 +61,16 @@ public struct Bridge: Sendable {
     /// Immutable host observation; never used by the runner as ownership evidence.
     var selectedDisplay: Data?
 
+    @TaskLocal static var observationDeadline: Date?
+
     // MARK: - Talking to it
 
     func send(
         _ path: String, body: [String: Any] = [:], timeout: TimeInterval = 60
     ) async throws -> [String: Any] {
+        try Task.checkCancellation()
+        let timeout = min(timeout, Self.observationDeadline?.timeIntervalSinceNow ?? timeout)
+        guard timeout > 0 else { throw LoupeError.timeout("simulator observation deadline expired") }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
