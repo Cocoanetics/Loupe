@@ -20,20 +20,27 @@ protocol VerbCommand: AsyncParsableCommand {
     func action() throws -> UIAction
     /// Screenshot after acting and write it here.
     var out: String? { get }
+    /// Simulator display to act on.
+    var display: DisplayOption { get }
 }
 
 extension VerbCommand {
+    /// Most specific wins: an explicit target, then --session, then whatever
+    /// `loupe use` remembered, whose settings apply only along with it.
+    func resolved(from store: URL = CurrentTarget.defaultStoreURL) throws
+        -> (target: Target, options: Loupe.Options) {
+        let named = targetName ?? sessionName.map { "@\($0)" }
+        let target = try CurrentTarget.resolve(named, storeURL: store)
+        let remembered = named == nil ? CurrentTarget.load(from: store) : nil
+        return (target, Loupe.Options(
+            viewport: Viewport.size(from: remembered?.viewport ?? "1280x900"),
+            profile: remembered?.profile,
+            display: display.id ?? remembered?.display))
+    }
+
     func runVerb() async throws {
         if let client = try HostRoute.client() { return try await runVerbOnHost(client) }
-        // Most specific wins: an explicit target, then --session, then whatever
-        // `loupe use` remembered.
-        let named = targetName ?? sessionName.map { "@\($0)" }
-        let target = try CurrentTarget.resolve(named)
-        let remembered = named == nil ? CurrentTarget.load() : nil
-        let options = Loupe.Options(
-            viewport: Viewport.size(from: remembered?.viewport ?? "1280x900"),
-            profile: remembered?.profile)
-
+        let (target, options) = try resolved()
         let (results, shot) = try await Loupe.act(
             target, actions: [try action()], options: options,
             captureAfter: out == nil ? nil : .default)
@@ -81,6 +88,7 @@ struct PressCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     mutating func validate() throws {
         guard let then else { return }
@@ -112,6 +120,7 @@ struct SetCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     mutating func validate() throws {
         guard let then else { return }
@@ -136,6 +145,7 @@ struct TypeCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     func action() throws -> UIAction { .type(try EnvironmentInterpolation.expand(text)) }
     func run() async throws { try await runVerb() }
@@ -152,6 +162,7 @@ struct KeyCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     func action() throws -> UIAction { .key(key) }
     func run() async throws { try await runVerb() }
@@ -168,6 +179,7 @@ struct OpenCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     func action() throws -> UIAction { .navigate(try EnvironmentInterpolation.expand(url)) }
     func run() async throws { try await runVerb() }
@@ -190,6 +202,7 @@ struct RevealCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     mutating func validate() throws {
         guard let then else { return }
@@ -226,6 +239,7 @@ struct WaitCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     mutating func validate() throws {
         guard let then else { return }
@@ -279,6 +293,7 @@ struct TapCommand: VerbCommand {
     @Option(name: .customLong("session"), help: "Live session to send this to, by name.")
     var sessionName: String?
     @Option(help: "Capture afterwards and write the PNG here.") var out: String?
+    @OptionGroup var display: DisplayOption
 
     func action() throws -> UIAction {
         try UIAction.parse(step: "\(cursor ? "cursorclick" : "click"):\(point)")

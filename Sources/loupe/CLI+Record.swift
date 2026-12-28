@@ -62,15 +62,20 @@ struct Record: AsyncParsableCommand {
     @Option(help: "How long to keep recording after the actions finish, e.g. 500ms.")
     var tail: String = "500ms"
 
+    func validate() throws { try target.display.refuseForRecording() }
+
     func run() async throws {
         let parsed = try target.parsed()
         if let client = try HostRoute.client() {
+            // The host checks its own sessions; a display remembered here is ours to refuse.
+            if let display = target.options().display { throw Loupe.recordingRefusal(display) }
             try await runOnHost(client, target: parsed)
             return
         }
         let pending = try actions.actions()
         let stop = try plan(hasActions: !pending.isEmpty)
         let kept = try region.parsed()
+        try Loupe.validateRecording(parsed, options: target.options())
         let request = try output.request(for: parsed)
         let limit = output.appstore ? AppStorePreview.maxDuration : RecordOptions.hardLimit
         let product = try await RecordingPipeline.produce(request) { raw in
@@ -150,6 +155,8 @@ extension Record {
         // target; only `--appstore` means anything before filming has begun.
         @OptionGroup var output: OutputFlags
 
+        func validate() throws { try target.display.refuseForRecording() }
+
         func run() async throws {
             let parsed = try target.parsed()
             guard output.out == nil, !output.gif, output.gifFlags.maxSize == nil else {
@@ -158,6 +165,7 @@ extension Record {
             }
             let appstore = output.appstore
             let driver = try Record.session(parsed)
+            try Loupe.validateRecording(parsed, options: target.options())
             try await driver.prepare()
             var options = RecordOptions(maxDuration: appstore ? AppStorePreview.maxDuration : RecordOptions.hardLimit)
             options.region = try region.parsed()
@@ -175,6 +183,8 @@ extension Record {
 
         @OptionGroup var target: TargetOptions
         @OptionGroup var output: OutputFlags
+
+        func validate() throws { try target.display.refuseForRecording() }
 
         func run() async throws {
             let parsed = try target.parsed()

@@ -118,6 +118,8 @@ struct TargetOptions: ParsableArguments {
     )
     var profile: String?
 
+    @OptionGroup var display: DisplayOption
+
     /// Precedence: an explicit target, then `--session`, then the remembered one.
     /// Most specific wins, which is what a reader expects when two are present.
     func parsed() throws -> Target {
@@ -126,14 +128,41 @@ struct TargetOptions: ParsableArguments {
         return try CurrentTarget.resolve(nil)
     }
 
-    /// Falls back to the remembered target's viewport and profile, so a flow does
-    /// not silently change page size or lose its login halfway through.
-    func options() -> Loupe.Options {
-        let current = (target == nil && session == nil) ? CurrentTarget.load() : nil
+    /// Falls back to the remembered target's viewport, profile and display, so a flow
+    /// does not silently change page size, login or screen halfway through.
+    func options(from store: URL = CurrentTarget.defaultStoreURL) -> Loupe.Options {
+        let current = (target == nil && session == nil) ? CurrentTarget.load(from: store) : nil
         return Loupe.Options(
             viewport: Viewport.size(from: viewport == "1280x900" ? (current?.viewport ?? viewport) : viewport),
             scale: scale,
-            profile: profile ?? current?.profile)
+            profile: profile ?? current?.profile,
+            display: display.id ?? current?.display)
+    }
+}
+
+/// `--display`, the same on every command that looks at or acts on a target.
+struct DisplayOption: ParsableArguments {
+    @Option(
+        name: .customLong("display"),
+        help: ArgumentHelp(
+            """
+            Simulator only: the display to use, as a simctl ID. Omit for the one that is lit. An \
+            inactive display can be screenshotted, but not described or acted on. Not for recording.
+            """,
+            valueName: "id"),
+        transform: Self.parse)
+    var id: Int?
+
+    static func parse(_ text: String) throws -> Int {
+        guard let id = Int(text), id > 0 else {
+            throw ValidationError(Loupe.invalidDisplay(text).localizedDescription)
+        }
+        return id
+    }
+
+    /// Refuse the option where a recording is made, while parsing.
+    func refuseForRecording() throws {
+        if let id { throw ValidationError(Loupe.recordingRefusal(id).localizedDescription) }
     }
 }
 

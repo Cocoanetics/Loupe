@@ -49,6 +49,8 @@ struct After: AsyncParsableCommand {
     @Option(help: "Named persistent web profile.")
     var profile: String?
 
+    @OptionGroup var display: DisplayOption
+
     @OptionGroup var flags: CaptureFlags
     @OptionGroup var actions: ActionFlags
 
@@ -57,7 +59,7 @@ struct After: AsyncParsableCommand {
         let outcome = try await Loupe.after(
             session: session,
             target: try target.map { try Target.parse($0) },
-            options: Loupe.Options(viewport: size, scale: scale, profile: profile),
+            options: Loupe.Options(viewport: size, scale: scale, profile: profile, display: display.id),
             capture: flags.captureOptions(),
             actions: try actions.actions())
         print(outcome.path.path)

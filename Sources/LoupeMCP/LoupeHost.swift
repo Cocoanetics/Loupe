@@ -82,6 +82,18 @@ public struct LoupeHost: Sendable {
 }
 
 extension LoupeHost {
+    /// What every forwarded call says about its target. An omitted display stays
+    /// omitted, so the host picks the lit one or its session's default.
+    public static func targetArguments(_ target: Target, _ options: Loupe.Options) -> JSONDictionary {
+        var out: JSONDictionary = [
+            "target": .string(target.description),
+            "viewport": .string("\(Int(options.viewport.width))x\(Int(options.viewport.height))")
+        ]
+        if let profile = options.profile { out["profile"] = .string(profile) }
+        if let display = options.display { out["display"] = .integer(display) }
+        return out
+    }
+
     /// The `loupe_act` arguments that say what one step says, or nil for a step
     /// `loupe_act` has no spelling for.
     ///

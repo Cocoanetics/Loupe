@@ -15,9 +15,11 @@ struct Sim: AsyncParsableCommand {
         @Option(help: "Simulator name, UDID or booted.") var device: String
         @Option(help: "Observe this app without changing the selected app.") var bundleId: String?
         @Flag(help: "Emit typed geometry, candidates and scale confidence.") var json = false
+        @OptionGroup var display: DisplayOption
 
         func run() async throws {
-            let result = try await SimDriver(deviceLocator: device).geometry(bundleID: bundleId)
+            let result = try await SimDriver(deviceLocator: device, displayID: display.id)
+                .geometry(bundleID: bundleId)
             if json {
                 print(try Out.json(result))
             } else {
