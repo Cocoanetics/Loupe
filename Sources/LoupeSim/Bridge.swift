@@ -58,6 +58,8 @@ public struct Bridge: Sendable {
     let port: UInt16
     let token: String
     var session: URLSession = .shared
+    /// Immutable host observation; never used by the runner as ownership evidence.
+    var selectedDisplay: Data?
 
     // MARK: - Talking to it
 
@@ -69,7 +71,11 @@ public struct Bridge: Sendable {
         request.timeoutInterval = timeout
         request.setValue(token, forHTTPHeaderField: "x-loupe-token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var contextualBody = body
+        if let selectedDisplay {
+            contextualBody["selectedDisplay"] = try JSONSerialization.jsonObject(with: selectedDisplay)
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: contextualBody)
 
         let (data, status) = try await response(for: request, within: timeout)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -138,9 +144,29 @@ public struct Bridge: Sendable {
     }
 
     func describe() async throws -> [UINode] {
+        try await contextualDescription().roots
+    }
+
+    struct Description {
+        let roots: [UINode]
+        let context: SimulatorGeometry.DisplayContext
+    }
+
+    func contextualDescription() async throws -> Description {
         let reply = try await send("/describe", timeout: 90)
-        guard let roots = reply["roots"] as? [[String: Any]] else { return [] }
-        return roots.compactMap(Self.node(from:))
+        let context = try Self.displayContext(from: reply)
+        guard let roots = reply["roots"] as? [[String: Any]] else { return Description(roots: [], context: context) }
+        return Description(roots: roots.compactMap(Self.node(from:)), context: context)
+    }
+
+    static func displayContext(from reply: [String: Any]) throws -> SimulatorGeometry.DisplayContext {
+        guard let raw = reply["displayContext"] as? [String: Any],
+              let context = try? JSONDecoder().decode(SimulatorGeometry.DisplayContext.self,
+                from: JSONSerialization.data(withJSONObject: raw)) else {
+            throw LoupeError.failed("missing display context; capture and describe again with a v3 runner")
+        }
+        try context.requireSupportedInput()
+        return context
     }
 
     /// Send one action and return what the runner said it did.

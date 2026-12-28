@@ -9,7 +9,7 @@ enum SimulatorDisplaySelection: Sendable {
 }
 
 /// Live display state from devicectl JSON v5. Never cached as active state.
-struct SimulatorDisplay: Decodable, Equatable, Sendable {
+struct SimulatorDisplay: Codable, Equatable, Sendable {
     let displayId: Int
     let uniqueId: String
     let active: Bool

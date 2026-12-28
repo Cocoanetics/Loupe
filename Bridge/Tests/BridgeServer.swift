@@ -117,7 +117,7 @@ final class BridgeServer: XCTestCase {
         XCTAssertTrue((readback.body["observed"] as? [String: Any])?["app"] is NSNull)
         let health = session.handle(Self.request("/health"))
         XCTAssertEqual(health.body["runnerRevision"] as? String, AppSession.revision)
-        XCTAssertEqual(health.body["protocolVersion"] as? Int, 2)
+        XCTAssertEqual(health.body["protocolVersion"] as? Int, 3)
     }
 
     @MainActor
@@ -175,6 +175,31 @@ final class BridgeServer: XCTestCase {
 /// Finite tests selected independently of the long-lived testServe session.
 final class BridgeCoordinateDeliveryTests: XCTestCase {
     private let targetID = "com.cocoanetics.loupe.examples.taskdemo"
+
+    @MainActor
+    func testMultiDisplayRejectionNeverInvokesInputIncludingAwayAndBack() throws {
+        var screens = 2
+        let session = AppSession(token: "test", readScreenCount: { screens })
+        func request(_ path: String, _ body: [String: Any] = [:]) -> Request {
+            Request(headerText: "POST \(path) HTTP/1.1\r\nx-loupe-token: test",
+                    body: try! JSONSerialization.data(withJSONObject: body))
+        }
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        for count in [2, 1, 2, 1] {
+            screens = count
+            for path in ["/geometry", "/describe"] {
+                XCTAssertEqual(session.handle(request(path)).status, 400)
+            }
+            for kind in ["tap", "press", "doubleTap", "longPress", "swipe", "tapAndType", "type", "key"] {
+                let reply = session.handle(request("/act", ["kind": kind, "x": 1.0, "y": 1.0,
+                    "dx": 1.0, "dy": 1.0, "text": "test", "key": "return",
+                    "coordinateSpace": "screenPoints", "geometryToken": "old"]))
+                XCTAssertEqual(reply.status, 400, kind)
+                XCTAssertTrue((reply.body["error"] as? String)?.contains("unverified display") == true)
+                XCTAssertEqual(session.inputInvocations, 0)
+            }
+        }
+    }
 
     @MainActor
     func testInputIncludesClosedWindowAndDisplayEdges() {
@@ -260,6 +285,44 @@ final class BridgeCoordinateDeliveryTests: XCTestCase {
         metadata.lifetime = .keepAlways
         add(metadata)
         try addTask(app, session: session)
+    }
+
+    @MainActor
+    func testDeliveryObservedRotationCannotReviveToken() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        app.launch()
+        defer { app.terminate() }
+        var orientation: UIDeviceOrientation = .portrait
+        let session = AppSession(token: "test", readOrientation: { orientation })
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        let result = session.handle(request("/geometry"))
+        XCTAssertEqual(result.body["status"] as? String, "ready")
+        let token = try XCTUnwrap(result.body["token"] as? String)
+        let body: [String: Any] = ["kind": "tap", "x": 100.0, "y": 100.0,
+            "coordinateSpace": "screenPoints", "geometryToken": token]
+        orientation = .landscapeLeft
+        XCTAssertEqual(session.handle(request("/act", body)).status, 400)
+        orientation = .portrait
+        XCTAssertEqual(session.handle(request("/act", body)).status, 400)
+        XCTAssertEqual(session.inputInvocations, 0)
+    }
+
+    @MainActor
+    func testTapAndTypeAfterKeyboardScrollsField() throws {
+        let app = XCUIApplication(bundleIdentifier: targetID)
+        app.launchArguments = ["-loupe-keyboard-scroll"]
+        app.launch()
+        defer { app.terminate() }
+        let session = AppSession(token: "test")
+        XCTAssertEqual(session.handle(request("/select", ["bundleID": targetID])).status, 200)
+        try deliver(app.buttons["add-task"], kind: "tap", session: session)
+        let field = app.textFields["new-title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let before = field.frame
+        try deliver(field, kind: "tapAndType", session: session, text: "After keyboard scroll")
+        XCTAssertEqual(field.value as? String, "After keyboard scroll")
+        XCTAssertFalse(field.frame.contains(CGPoint(x: before.midX, y: before.midY)),
+                       "fixture must exercise movement away from the original touch point")
     }
 
     /// A window with a running clock in it never stays the same between describing and touching.
@@ -905,19 +968,23 @@ private final class NativeIPadAudit {
 private final class AppSession {
 
     // Bump with changes to the compiled runner contract; never supplied by the host's environment.
-    static let revision = "loupe-element-row-20261225-2"
+    static let revision = "loupe-display-context-20261227-5"
     private let token: String
     private let readOrientation: () -> UIDeviceOrientation
     private let writeOrientation: (UIDeviceOrientation) -> Void
+    private let readScreenCount: () -> Int
+    private(set) var inputInvocations = 0
 
     init(
         token: String,
         readOrientation: @escaping () -> UIDeviceOrientation = { XCUIDevice.shared.orientation },
-        writeOrientation: @escaping (UIDeviceOrientation) -> Void = { XCUIDevice.shared.orientation = $0 }
+        writeOrientation: @escaping (UIDeviceOrientation) -> Void = { XCUIDevice.shared.orientation = $0 },
+        readScreenCount: @escaping () -> Int = { XCUIScreen.screens.count }
     ) {
         self.token = token
         self.readOrientation = readOrientation
         self.writeOrientation = writeOrientation
+        self.readScreenCount = readScreenCount
     }
 
     private var app: XCUIApplication?
@@ -928,6 +995,26 @@ private final class AppSession {
         let element: DescribedElement?
     }
     private var geometryTokens: [String: IssuedGeometry] = [:]
+    private var mappingContext = RunnerDisplayContext()
+
+    private func requireDisplayContext(_ request: Request) throws {
+        let prior = mappingContext.value
+        do {
+            try mappingContext.observe(activeScreens: readScreenCount(),
+                                       selection: request.body["selectedDisplay"] as? [String: Any])
+        } catch let error as RunnerDisplayContext.Rejection {
+            geometryTokens.removeAll()
+            throw BridgeError(error.message)
+        }
+        if !RunnerDisplayContext.matches(prior, mappingContext.value) { geometryTokens.removeAll() }
+    }
+
+    private var displayContext: [String: Any] { mappingContext.value }
+
+    private func invalidateContext() {
+        geometryTokens.removeAll()
+        mappingContext.invalidate()
+    }
 
     func handle(_ request: Request) -> (status: Int, body: [String: Any]) {
         guard !token.isEmpty, request.header("x-loupe-token") == token else {
@@ -936,13 +1023,14 @@ private final class AppSession {
         do {
             switch request.path {
                 case "/health":
-                    return (200, ["ok": true, "bundleID": bundleID ?? "", "protocolVersion": 2,
+                    return (200, ["ok": true, "bundleID": bundleID ?? "", "protocolVersion": 3,
                                   "capabilities": ["orientation", "state", "passive-selection",
-                                                   "geometry", "screen-point-input"],
+                                                   "geometry", "screen-point-input", "display-context"],
                                   "runnerRevision": Self.revision])
                 case "/quit":
                     return (200, ["ok": true])
                 case "/select":
+                    invalidateContext()
                     let identifier = try request.string("bundleID")
                     app = XCUIApplication(bundleIdentifier: identifier)
                     bundleID = identifier
@@ -950,6 +1038,11 @@ private final class AppSession {
                 case "/state":
                     return (200, ["requested": NSNull(), "prior": NSNull(), "observed": observation()])
                 case "/geometry":
+                    try requireDisplayContext(request)
+                    if let described = request.body["describedContext"] as? [String: Any],
+                       !RunnerDisplayContext.matches(described, displayContext) {
+                        throw BridgeError("stale described display context; capture and describe again")
+                    }
                     let identifier = request.body["bundleID"] == nil ? bundleID : try request.string("bundleID")
                     let target = identifier.map { XCUIApplication(bundleIdentifier: $0) }
                     let element = DescribedElement(request.body["element"])
@@ -957,6 +1050,8 @@ private final class AppSession {
                         throw BridgeError("an element needs an id and a point")
                     }
                     var result = try geometry(app: target, bundleID: identifier, element: element)
+                    result.removeValue(forKey: "displayContext")
+                    result["displayContext"] = displayContext
                     let signature = try Self.signature(result)
                     let token = UUID().uuidString
                     geometryTokens = geometryTokens.filter { Date().timeIntervalSince($0.value.issued) < 10 }
@@ -968,6 +1063,7 @@ private final class AppSession {
                     let name = try request.string("orientation").lowercased()
                     let orientation = try Self.orientation(name)
                     let prior = observation()
+                    invalidateContext()
                     writeOrientation(orientation)
                     return (200, ["requested": name, "prior": prior, "observed": observation()])
                 case "/launch":
@@ -975,16 +1071,19 @@ private final class AppSession {
                 case "/activate":
                     return (200, try activate(request))
                 case "/terminate":
+                    invalidateContext()
                     try current().terminate()
                     // Terminating the app under test leaves the runner frontmost
                     // and blank; the home screen is a better thing to leave behind.
                     XCUIDevice.shared.press(.home)
                     return (200, ["ok": true])
                 case "/background":
+                    invalidateContext()
                     XCUIDevice.shared.press(.home)
                     return (200, ["ok": true])
                 case "/describe":
-                    return (200, ["roots": [try Tree.node(of: try current())]])
+                    try requireDisplayContext(request)
+                    return (200, ["roots": [try Tree.node(of: try current())], "displayContext": displayContext])
                 case "/act":
                     return (200, try act(request))
                 default:
@@ -1063,7 +1162,7 @@ private final class AppSession {
     /// Never consult the runner's scene orientation.
     /// For an element, the one window that counts is its own.
     private func geometry(
-        app: XCUIApplication?, bundleID: String?, element: DescribedElement? = nil
+        app: XCUIApplication?, bundleID: String?, element: DescribedElement? = nil, afterFocus: Bool = false
     ) throws -> [String: Any] {
         let screen = Self.contextScreen()
         let pixels = Self.screenshotPixelSize(XCUIScreen.main.screenshot().image)
@@ -1076,10 +1175,20 @@ private final class AppSession {
         // The framebuffer determines display extent, independently of the runner's scene.
         let display = scale.isFinite && scale > 0
             ? CGRect(x: 0, y: 0, width: extent.width / scale, height: extent.height / scale) : .zero
+        let orientation = Self.orientationName(readOrientation())
+        let verification: [String: Any] = ["verified": verified, "source": "contextScreen.nativeBounds+framebuffer",
+            "reason": verified ? "native display pixels match full framebuffer" :
+                "display metrics do not match the current framebuffer"]
+        // Observe before resolving the element: a layout change may make that
+        // resolution throw, but even rejected delivery observations invalidate tokens.
+        if try mappingContext.observeGeometry([
+            "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
+            "backingScale": scale, "scaleVerification": verification, "deviceOrientation": orientation
+        ]) { geometryTokens.removeAll() }
         let state = app?.state
         var candidates: [[String: Any]] = []
         if state == .runningForeground, let app {
-            if let element, let window = try self.window(holding: element, in: app, display: display) {
+            if let element, let window = try self.window(holding: element, in: app, display: display, afterFocus: afterFocus) {
                 candidates = [window]
             } else {
                 candidates = app.windows.allElementsBoundByIndex.enumerated().map { index, window in
@@ -1097,17 +1206,16 @@ private final class AppSession {
         else { status = "ready" }
         let frame = state == .runningForeground ? app?.frame : nil
         return [
+            "displayContext": displayContext,
             "bundleID": bundleID as Any? ?? NSNull(), "processIdentifier": NSNull(),
             "appState": state.map { $0.rawValue } as Any? ?? NSNull(),
             "appFrame": frame.flatMap { Self.valid($0) ? Self.rectangle($0) : nil } as Any? ?? NSNull(),
-            "interfaceOrientation": "unknown", "deviceOrientation": Self.orientationName(readOrientation()),
+            "interfaceOrientation": "unknown", "deviceOrientation": orientation,
             "status": status, "windows": candidates,
             "selectedWindowID": status == "ready" ? visible[0]["id"]! : NSNull(),
             "displayFrame": Self.rectangle(display), "capturePixels": Self.rectangle(extent),
             "backingScale": scale,
-            "scaleVerification": ["verified": verified, "source": "contextScreen.nativeBounds+framebuffer",
-                                  "reason": verified ? "native display pixels match full framebuffer" :
-                                    "display metrics do not match the current framebuffer"]
+            "scaleVerification": verification
         ]
     }
 
@@ -1115,10 +1223,10 @@ private final class AppSession {
     ///
     /// All from one snapshot. Asking every window for its frame takes longer than a banner stays.
     private func window(
-        holding element: DescribedElement, in app: XCUIApplication, display: CGRect
+        holding element: DescribedElement, in app: XCUIApplication, display: CGRect, afterFocus: Bool = false
     ) throws -> [String: Any]? {
         let root = try Tree.node(of: app)
-        guard let path = element.currentPath(in: root) else {
+        guard let path = element.currentPath(in: root, afterFocus: afterFocus) else {
             throw BridgeError("stale element: it has moved or gone since it was described; describe again and retry")
         }
         guard let index = DescribedTree.windowIndex(containing: path, in: root) else { return nil }
@@ -1170,18 +1278,29 @@ private final class AppSession {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func validateGeometry(_ request: Request) throws -> [String: Any] {
+    private func validateGeometry(_ request: Request, afterFocus: Bool = false) throws -> [String: Any] {
+        try requireDisplayContext(request)
         guard try request.string("coordinateSpace") == "screenPoints",
               let issued = geometryTokens[try request.string("geometryToken")],
               Date().timeIntervalSince(issued.issued) < 10 else {
             throw BridgeError("missing or expired screen-point geometry; read fresh geometry and retry")
         }
-        let live = try geometry(app: app, bundleID: bundleID, element: issued.element)
+        if afterFocus, issued.element == nil {
+            throw BridgeError("tap-and-type needs an element reference; describe again")
+        }
+        let live = try geometry(app: app, bundleID: bundleID, element: issued.element, afterFocus: afterFocus)
         guard try Self.signature(live) == issued.signature, app?.state == .runningForeground,
               live["status"] as? String != "invalid-display" else {
             throw BridgeError("stale geometry during window transition; read fresh geometry and retry")
         }
         return live
+    }
+
+    private func validateTextInput(_ request: Request, afterFocus: Bool = false) throws {
+        let live = try validateGeometry(request, afterFocus: afterFocus)
+        guard live["status"] as? String == "ready", live["selectedWindowID"] is String else {
+            throw BridgeError("text input requires a selected visible window; capture and describe again")
+        }
     }
 
     private func current() throws -> XCUIApplication {
@@ -1192,6 +1311,7 @@ private final class AppSession {
     }
 
     private func launch(_ request: Request) throws -> [String: Any] {
+        invalidateContext()
         let identifier = try request.string("bundleID")
         let app = XCUIApplication(bundleIdentifier: identifier)
         if let environment = request.body["environment"] as? [String: String] {
@@ -1211,6 +1331,7 @@ private final class AppSession {
     /// case when a script is inspecting a state the user set up. Options only
     /// reach a copy this starts, so they apply when nothing is running.
     private func activate(_ request: Request) throws -> [String: Any] {
+        invalidateContext()
         let identifier = try request.string("bundleID")
         let app = XCUIApplication(bundleIdentifier: identifier)
         if app.state == .notRunning {
@@ -1237,36 +1358,52 @@ private final class AppSession {
     /// `XCUICoordinate` then delivers a real touch, which is also what makes
     /// gestures and off-screen scrolling work.
     private func act(_ request: Request) throws -> [String: Any] {
-        let app = try current()
         let kind = try request.string("kind")
+        if kind == "button" {
+            try press(hardware: try request.string("button"))
+            return ["ok": true, "message": "pressed device button"]
+        }
+        let app = try current()
+        try requireDisplayContext(request)
         switch kind {
             case "tap", "press":
-                try coordinate(app, request).tap()
+                let point = try coordinate(app, request)
+                inputInvocations += 1
+                point.tap()
                 return ["ok": true, "message": "tapped"]
             case "doubleTap":
-                try coordinate(app, request).doubleTap()
+                let point = try coordinate(app, request)
+                inputInvocations += 1
+                point.doubleTap()
                 return ["ok": true, "message": "double tapped"]
             case "longPress":
                 let duration = request.body["duration"] as? Double ?? 1.0
-                try coordinate(app, request).press(forDuration: duration)
+                let point = try coordinate(app, request)
+                inputInvocations += 1
+                point.press(forDuration: duration)
                 return ["ok": true, "message": "pressed for \(duration)s"]
             case "type":
+                try validateTextInput(request)
                 let text = try request.string("text")
+                inputInvocations += 1
                 app.typeText(text)
                 return ["ok": true, "message": "typed \(text.count) character(s)"]
             case "tapAndType":
-                try coordinate(app, request).tap()
+                let point = try coordinate(app, request)
+                inputInvocations += 1
+                point.tap()
                 let text = try request.string("text")
+                try validateTextInput(request, afterFocus: true)
+                inputInvocations += 1
                 app.typeText(text)
                 return ["ok": true, "message": "typed \(text.count) character(s)"]
             case "swipe":
                 return ["ok": true, "message": try swipe(app, request)]
             case "key":
+                try validateTextInput(request)
+                inputInvocations += 1
                 app.typeText(try Self.keySequence(for: try request.string("key")))
                 return ["ok": true, "message": "sent key"]
-            case "button":
-                try press(hardware: try request.string("button"))
-                return ["ok": true, "message": "pressed device button"]
             default:
                 throw BridgeError("unknown action '\(kind)'")
         }
@@ -1321,6 +1458,7 @@ private final class AppSession {
         guard safe.contains(first), safe.contains(last) else {
             throw BridgeError("swipe must stay inside the selected window's safe visible bounds")
         }
+        inputInvocations += 1
         start.press(forDuration: 0.05, thenDragTo: end)
         return "swiped by (\(dx), \(dy))"
     }
