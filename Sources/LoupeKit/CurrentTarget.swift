@@ -19,12 +19,16 @@ public struct CurrentTarget: Codable, Sendable {
     /// halfway through — which would make every capture differ.
     public var viewport: String?
     public var profile: String?
+    /// Simulator display remembered with this target. It says nothing about any
+    /// other one, so it applies only while the target is omitted too.
+    public var display: Int?
     public var setAt: Date
 
-    public init(target: String, viewport: String? = nil, profile: String? = nil) {
+    public init(target: String, viewport: String? = nil, profile: String? = nil, display: Int? = nil) {
         self.target = target
         self.viewport = viewport
         self.profile = profile
+        self.display = display
         self.setAt = Date()
     }
 

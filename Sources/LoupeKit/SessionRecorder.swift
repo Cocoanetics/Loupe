@@ -57,6 +57,8 @@ actor SessionRecorder {
         guard let recorder = driver as? any RecordingDriver else {
             throw LoupeError.unsupported("\(driver.targetDescription) cannot be recorded")
         }
+        // Before the region is resolved, which takes a picture of its own.
+        try Loupe.validateRecording(on: driver)
         var record = options
         var crop: (region: Frame, scale: Double)?
         if let region = options.region, !recorder.cropsRegionAtSource {

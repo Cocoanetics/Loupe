@@ -40,10 +40,13 @@ public enum LiveSession {
         public var token: String
         public var pid: Int32
         public var startedAt: Date
+        /// The simulator display the session was opened on, which a request that
+        /// names none inherits. Nil means automatic.
+        public var display: Int?
 
         public init(
             name: String, target: String, port: UInt16, token: String, pid: Int32,
-            startedAt: Date = Date()
+            startedAt: Date = Date(), display: Int? = nil
         ) {
             self.name = name
             self.target = target
@@ -51,6 +54,7 @@ public enum LiveSession {
             self.token = token
             self.pid = pid
             self.startedAt = startedAt
+            self.display = display
         }
 
         /// A session whose process is gone is a stale file, not a session.

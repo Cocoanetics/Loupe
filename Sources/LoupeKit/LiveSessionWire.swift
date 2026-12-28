@@ -21,6 +21,11 @@ extension LiveSession {
         var describe: DescribeWire?
         var action: ActionWire?
         var record: RecordWire?
+        /// Simulator display for this request alone. Absent means the session's default.
+        var display: Int?
+        /// `act` with several steps, and `capture` for the picture after them, all
+        /// answered under one display selection.
+        var actions: [ActionWire]?
     }
 
     struct Response: Codable {
@@ -31,6 +36,7 @@ extension LiveSession {
         var action: ActionResultWire?
         var info: String?
         var recording: RecordingResultWire?
+        var actions: [ActionResultWire]?
     }
 
     /// `record-start`: where to film and for how long at most.
@@ -150,6 +156,9 @@ extension LiveSession {
         var target: String
         var notes: [String]
         var crop: CaptureCrop?
+        // Optional so an older peer's payload still decodes. Absent stays absent:
+        // a context nobody measured must never authorize input.
+        var simulatorContext: SimulatorCaptureContext?
 
         init(_ shot: Capture) {
             pngBase64 = shot.png.base64EncodedString()
@@ -159,12 +168,14 @@ extension LiveSession {
             target = shot.target
             notes = shot.notes
             crop = shot.crop
+            simulatorContext = shot.simulatorContext
         }
         var capture: Capture {
             Capture(
                 png: Data(base64Encoded: pngBase64) ?? Data(),
                 pointSize: CGSize(width: width, height: height),
-                scale: scale, target: target, notes: notes, crop: crop)
+                scale: scale, target: target, notes: notes, crop: crop,
+                simulatorContext: simulatorContext)
         }
     }
 

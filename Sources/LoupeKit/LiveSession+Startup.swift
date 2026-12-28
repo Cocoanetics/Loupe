@@ -6,6 +6,21 @@ extension LiveSession {
     /// Leave time for the web driver's 30s navigation budget and process startup.
     public static let startupTimeout: Double = 45
 
+    /// The arguments that start a session's own process. The CLI and the MCP server
+    /// both open sessions, so what a session is told is spelled once.
+    public static func serveArguments(
+        for target: Target, name: String, viewport: String? = nil, scale: Double? = nil,
+        profile: String? = nil, display: Int? = nil, idleTimeout: Double? = nil
+    ) -> [String] {
+        var args = ["session", "serve", target.description, "--as", name]
+        if let viewport { args += ["--viewport", viewport] }
+        if let scale { args += ["--scale", "\(scale)"] }
+        if let idleTimeout { args += ["--idle-timeout", "\(idleTimeout)"] }
+        if let profile { args += ["--profile", profile] }
+        if let display { args += ["--display", "\(display)"] }
+        return args
+    }
+
     /// Both CLI and MCP openers use the same deadline, diagnostics and ownership
     /// rule: an unpublished child belongs to the opener until startup succeeds.
     public static func waitForStartup(

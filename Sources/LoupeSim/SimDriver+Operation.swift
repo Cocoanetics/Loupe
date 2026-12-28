@@ -56,6 +56,12 @@ extension SimDriver {
         return current.selection
     }
 
+    /// The display this invocation, or else the driver's default, names. Nil when automatic.
+    public var explicitDisplayID: Int? {
+        guard case .id(let identifier) = invocationSelection else { return nil }
+        return identifier
+    }
+
     var expectedContext: SimulatorCaptureContext? {
         guard let current = currentInvocation else {
             return nil

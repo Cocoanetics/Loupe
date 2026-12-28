@@ -8,9 +8,17 @@ import LoupeCore
 /// `after` all work against `@name` with no changes anywhere above this type.
 public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
     private let descriptor: LiveSession.Descriptor
+    /// Overrides the session's display for this driver's requests, and only those.
+    let display: Int?
 
-    public init(name: String) throws {
+    public convenience init(name: String) throws {
+        try self.init(name: name, display: nil)
+    }
+
+    public init(name: String, display: Int?) throws {
+        try Loupe.validateDisplay(display)
         self.descriptor = try LiveSession.load(name)
+        self.display = display
     }
 
     public var targetDescription: String { "@\(descriptor.name) → \(descriptor.target)" }
@@ -18,35 +26,74 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
     public func prepare() async throws {
         // The session prepared its driver when it opened; a ping just proves the
         // process is still answering rather than merely still running.
-        _ = try send(LiveSession.Request(token: descriptor.token, verb: "ping"))
+        _ = try await send(LiveSession.Request(token: descriptor.token, verb: "ping"))
     }
 
     public func capture(_ options: CaptureOptions) async throws -> Capture {
-        let response = try send(
+        try image(in: try await send(
             LiveSession.Request(
-                token: descriptor.token, verb: "capture", capture: LiveSession.CaptureWire(options)))
+                token: descriptor.token, verb: "capture", capture: LiveSession.CaptureWire(options),
+                display: display)))
+    }
+
+    /// One request for a picture and the tree that belongs to it.
+    func capture(_ options: CaptureOptions, describing describe: DescribeOptions) async throws
+        -> (capture: Capture, roots: [UINode]) {
+        let response = try await send(
+            LiveSession.Request(
+                token: descriptor.token, verb: "capture", capture: LiveSession.CaptureWire(options),
+                describe: LiveSession.DescribeWire(describe), display: display))
+        guard let nodes = response.nodes else {
+            throw LoupeError.failed("live session returned no element tree with its image")
+        }
+        return (try image(in: response), nodes)
+    }
+
+    /// The picture in a response. One of another display than was asked for comes
+    /// from a session too old to know the field, which drops it without a word.
+    private func image(in response: LiveSession.Response) throws -> Capture {
         guard let wire = response.capture else {
             throw LoupeError.failed("live session returned no image")
+        }
+        if let display, wire.simulatorContext?.displayID != display {
+            throw LoupeError.failed(
+                "live session '\(descriptor.name)' did not capture display \(display) — close and reopen it")
         }
         return wire.capture
     }
 
     public func describe(_ options: DescribeOptions) async throws -> [UINode] {
-        let response = try send(
+        let response = try await send(
             LiveSession.Request(
                 token: descriptor.token, verb: "describe",
-                describe: LiveSession.DescribeWire(options)))
+                describe: LiveSession.DescribeWire(options), display: display))
         return response.nodes ?? []
     }
 
     public func perform(_ action: UIAction) async throws -> ActionResult {
-        let response = try send(
+        let response = try await send(
             LiveSession.Request(
-                token: descriptor.token, verb: "act", action: LiveSession.ActionWire(action)))
+                token: descriptor.token, verb: "act", action: LiveSession.ActionWire(action),
+                display: display))
         guard let wire = response.action else {
             throw LoupeError.failed("live session returned no action result")
         }
         return wire.result
+    }
+
+    /// Every action and the picture after them as one request, so the session runs
+    /// them under one display selection with nothing in between.
+    func act(_ actions: [UIAction], captureAfter: CaptureOptions?) async throws
+        -> (results: [ActionResult], capture: Capture?) {
+        let response = try await send(
+            LiveSession.Request(
+                token: descriptor.token, verb: "act",
+                capture: captureAfter.map { LiveSession.CaptureWire($0) },
+                display: display, actions: actions.map { LiveSession.ActionWire($0) }))
+        guard let results = response.actions, results.count == actions.count else {
+            throw LoupeError.failed("live session returned no action results")
+        }
+        return (results.map(\.result), try captureAfter.map { _ in try image(in: response) })
     }
 
     /// Does nothing on purpose: the session outlives this command, which is the
@@ -55,14 +102,14 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
 
     /// Ends the recording the session holds and returns what it filmed.
     public func stopRecording() async throws -> RecordingResult {
-        let response = try send(LiveSession.Request(token: descriptor.token, verb: "record-stop"))
+        let response = try await send(LiveSession.Request(token: descriptor.token, verb: "record-stop"))
         guard let wire = response.recording else {
             throw LoupeError.failed("live session returned no recording")
         }
         return wire.result
     }
 
-    private func send(_ request: LiveSession.Request) throws -> LiveSession.Response {
+    private func send(_ request: LiveSession.Request) async throws -> LiveSession.Response {
         let socketFD = try connectToSession()
         defer { close(socketFD) }
 
@@ -80,10 +127,22 @@ public final class LiveSessionDriver: UIDriver, @unchecked Sendable {
         // length prefix.
         Darwin.shutdown(socketFD, SHUT_WR)
 
+        // A compound request can wait on the screen for a while, so the read wakes
+        // up to notice a cancelled caller and to give its thread back.
+        var receiveTimeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        guard setsockopt(socketFD, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout,
+                         socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+            throw LoupeError.failed("could not set the live session's receive timeout")
+        }
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
+            try Task.checkCancellation()
             let bytesRead = read(socketFD, &buffer, buffer.count)
+            if bytesRead < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
+                await Task.yield()
+                continue
+            }
             if bytesRead <= 0 { break }
             data.append(contentsOf: buffer[0..<bytesRead])
         }
@@ -134,10 +193,10 @@ extension LiveSessionDriver: RecordingDriver {
     public var cropsRegionAtSource: Bool { true }
 
     public func startRecording(to url: URL, options: RecordOptions) async throws -> any RecordingHandle {
-        _ = try send(
+        _ = try await send(
             LiveSession.Request(
                 token: descriptor.token, verb: "record-start",
-                record: LiveSession.RecordWire(url: url, options: options)))
+                record: LiveSession.RecordWire(url: url, options: options), display: display))
         return Handle(driver: self)
     }
 

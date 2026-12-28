@@ -6,17 +6,17 @@ import LoupeWeb
 /// Runs inside the session's own process: owns the real driver and answers
 /// requests until it is closed or goes idle.
 public final class LiveSessionServer: @unchecked Sendable {
-    private let name: String
-    private let target: Target
+    let name: String
+    let target: Target
     private let options: Loupe.Options
     private let idleTimeout: TimeInterval
     private let token = UUID().uuidString
 
     private var driver: (any UIDriver)?
-    private var shouldStop = false
+    var shouldStop = false
 
     /// The recording held between `record start` and `record stop`, if any.
-    private let recorder = SessionRecorder()
+    let recorder = SessionRecorder()
 
     /// Tracks liveness for the idle watchdog. An actor rather than a lock:
     /// NSLock is unavailable from async contexts under Swift 6, and this is
@@ -122,7 +122,7 @@ public final class LiveSessionServer: @unchecked Sendable {
         try LiveSession.save(
             LiveSession.Descriptor(
                 name: name, target: target.description, port: port, token: token,
-                pid: ProcessInfo.processInfo.processIdentifier))
+                pid: ProcessInfo.processInfo.processIdentifier, display: options.display))
         FileHandle.standardError.write(
             Data("loupe: session '\(name)' listening on 127.0.0.1:\(port)\n".utf8))
     }
@@ -160,7 +160,8 @@ public final class LiveSessionServer: @unchecked Sendable {
                 return
             }
             await clock.touch()
-            response = try await perform(request)
+            guard let driver else { throw LoupeError.failed("session has no driver") }
+            response = try await respond(to: request, on: driver)
         } catch {
             response = LiveSession.Response(
                 succeeded: false, error: (error as? LoupeError)?.errorDescription ?? "\(error)")
@@ -185,48 +186,6 @@ public final class LiveSessionServer: @unchecked Sendable {
             if data.last == 0x0A { break }
         }
         return Task.isCancelled || data.isEmpty ? nil : data
-    }
-
-    private func perform(_ request: LiveSession.Request) async throws -> LiveSession.Response {
-        guard let driver else { throw LoupeError.failed("session has no driver") }
-        switch request.verb {
-            case "ping":
-                return LiveSession.Response(succeeded: true, info: driver.targetDescription)
-            case "capture":
-                let shot = try await driver.capture(request.capture?.options ?? .default)
-                return LiveSession.Response(
-                    succeeded: true, capture: LiveSession.CaptureResultWire(shot))
-            case "describe":
-                let nodes = try await driver.describe(request.describe?.options ?? .default)
-                return LiveSession.Response(succeeded: true, nodes: nodes)
-            case "act":
-                guard let action = request.action?.action else {
-                    throw LoupeError.failed("unrecognized action")
-                }
-                // Route through Loupe.perform so a session honors waitFor too.
-                let result = try await Loupe.perform(action, on: driver)
-                return LiveSession.Response(
-                    succeeded: true, action: LiveSession.ActionResultWire(result))
-            case "record-start", "record-stop":
-                return try await performRecording(request, on: driver)
-            case "close":
-                shouldStop = true
-                return LiveSession.Response(succeeded: true, info: "closing")
-            default:
-                throw LoupeError.failed("unknown verb '\(request.verb)'")
-        }
-    }
-
-    /// The recording verbs: start holds the recorder here, stop hands back the file.
-    private func performRecording(_ request: LiveSession.Request, on driver: any UIDriver) async throws
-        -> LiveSession.Response {
-        if request.verb == "record-start" {
-            guard let record = request.record else { throw LoupeError.failed("record-start needs a file") }
-            try await recorder.start(on: driver, url: URL(fileURLWithPath: record.url), options: record.options)
-            return LiveSession.Response(succeeded: true, info: "recording")
-        }
-        let result = try await recorder.stop()
-        return LiveSession.Response(succeeded: true, recording: LiveSession.RecordingResultWire(result))
     }
 
     private func reply(_ response: LiveSession.Response, to clientFD: Int32) throws {

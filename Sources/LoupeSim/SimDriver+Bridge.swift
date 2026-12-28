@@ -30,8 +30,9 @@ extension SimDriver {
         let mapping = SimulatorDisplayMapping(simulatorID: udid, selected: selected,
             bundleID: "", generation: .init(epoch: UUID(), revision: 0), continuousObservation: false)
         guard inventory.displays.count == 1, selected.active else {
-            throw LoupeError.unsupported("unverified selected display: \(mapping.resolvePublicAPIs()); "
-                + "capture explicitly with simctl; use a single-display simulator for describe and input")
+            throw LoupeError.unsupported("unverified selected display \(selected.displayId): "
+                + "\(mapping.resolvePublicAPIs()); it can still be captured, without annotations; "
+                + "use a single-display simulator for describe and input")
         }
         return try JSONEncoder().encode(selected)
     }

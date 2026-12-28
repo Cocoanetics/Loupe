@@ -37,17 +37,22 @@ public enum Loupe {
         /// Named persistent web profile, so logins survive between runs. Nil means
         /// a fresh private session every time.
         public var profile: String?
+        /// Simulator display to look at and act on, as a positive simctl ID. Nil
+        /// means a session's own default, else whichever display is lit.
+        public var display: Int?
         /// Per-call dependency injection for exercising the public facade without a live UI.
         var driverFactory: (@MainActor @Sendable (Target, Options) throws -> any UIDriver)?
 
         public init(
             viewport: CGSize = CGSize(width: 1280, height: 900),
             scale: Double = 2.0,
-            profile: String? = nil
+            profile: String? = nil,
+            display: Int? = nil
         ) {
             self.viewport = viewport
             self.scale = scale
             self.profile = profile
+            self.display = display
         }
 
         public static let `default` = Options()
@@ -57,6 +62,7 @@ public enum Loupe {
     /// ``UIDriver/prepare()`` (or use ``withDriver(_:options:body:)``).
     @MainActor
     public static func driver(for target: Target, options: Options = .default) throws -> any UIDriver {
+        try validateDisplay(options.display, for: target)
         if let factory = options.driverFactory { return try factory(target, options) }
         switch target.surface {
             case .web:
@@ -70,9 +76,9 @@ public enum Loupe {
                     appLocator: target.locator, windowIndex: target.windowIndex,
                     windowTitle: target.windowTitle, windowID: target.windowID)
             case .sim:
-                return SimDriver(deviceLocator: target.locator)
+                return try SimDriver(deviceLocator: target.locator, displayID: options.display)
             case .live:
-                return try LiveSessionDriver(name: target.locator)
+                return try LiveSessionDriver(name: target.locator, display: options.display)
         }
     }
 
@@ -88,7 +94,7 @@ public enum Loupe {
         let work = Deadline.WorkScope()
         return try await work.run(cleanup: { await driver.shutdown() }, {
             if let simulator = driver as? SimDriver {
-                return try await simulator.withOperation {
+                return try await simulator.withOperation(displayID: options.display) {
                     try await driver.prepare()
                     return try await body(driver)
                 }
@@ -140,14 +146,8 @@ public enum Loupe {
         options: Options = .default,
         captureAfter: CaptureOptions? = nil
     ) async throws -> (results: [ActionResult], capture: Capture?) {
-        try await withDriver(target, options: options) { driver in
-            var results: [ActionResult] = []
-            for action in actions {
-                results.append(try await perform(action, on: driver))
-            }
-            var shot: Capture?
-            if let captureAfter { shot = try await driver.capture(captureAfter) }
-            return (results, shot)
+        try await withDriver(target, options: options) {
+            try await run(actions, on: $0, captureAfter: captureAfter)
         }
     }
 
@@ -194,17 +194,9 @@ public enum Loupe {
         maxElements: Int = 40
     ) async throws -> AnnotatedCapture {
         try await withDriver(target, options: options) { driver in
-            let shot: Capture
-            let roots: [UINode]
-            let describe = DescribeOptions(maxDepth: 32, interestingOnly: false, filter: filter)
-            if let simulator = driver as? SimDriver {
-                let observation = try await simulator.contextualCapture(captureOptions, describe: describe)
-                shot = observation.capture
-                roots = observation.description.roots
-            } else {
-                shot = try await driver.capture(captureOptions)
-                roots = try await driver.describe(describe)
-            }
+            let (shot, roots) = try await observe(
+                driver, capture: captureOptions,
+                describe: DescribeOptions(maxDepth: 32, interestingOnly: false, filter: filter))
             // interestingOnly would drop exactly the elements this exists for. An
             // unlabelled button is still a real AX element with a role, a frame and
             // AXPress — it just has no name to match on, which is the usual shape of
@@ -314,11 +306,11 @@ public enum Loupe {
         actions: [UIAction] = [],
         store: ComparisonStore = ComparisonStore()
     ) async throws -> (capture: Capture, path: URL) {
-        let shot = try await withDriver(target, options: options) { driver in
-            for action in actions { _ = try await perform(action, on: driver) }
-            return try await driver.capture(captureOptions)
+        let shot = try await withDriver(target, options: options) {
+            try await Self.capture(after: actions, on: $0, options: captureOptions)
         }
-        try store.recordBefore(name: name, capture: shot, target: target.description)
+        try store.recordBefore(
+            name: name, capture: shot, target: target.description, display: options.display)
         return (shot, store.beforeURL(name))
     }
 
@@ -334,18 +326,21 @@ public enum Loupe {
         // Reuse the recorded target so the second invocation only needs the
         // session name — the agent taking the "after" shot is often a later turn
         // that no longer has the target string at hand.
+        // The recorded display belongs to the recorded target: another target gets
+        // its own selection or automatic, never this one.
         let resolved: Target
+        var options = options
         if let target {
             resolved = target
         } else if let session = try store.load(name) {
             resolved = try Target.parse(session.target)
+            options.display = options.display ?? session.display
         } else {
             throw LoupeError.failed("unknown session '\(name)' — run `loupe before` first")
         }
 
-        let shot = try await withDriver(resolved, options: options) { driver in
-            for action in actions { _ = try await perform(action, on: driver) }
-            return try await driver.capture(captureOptions)
+        let shot = try await withDriver(resolved, options: options) {
+            try await Self.capture(after: actions, on: $0, options: captureOptions)
         }
         let outcome = try store.recordAfter(name: name, capture: shot)
         return ComparisonResult(
