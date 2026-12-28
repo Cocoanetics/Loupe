@@ -184,7 +184,7 @@ private actor RecordingGate {
 /// through a fixed delay: on a loaded CI runner the watchdog task can be
 /// scheduled late, and a fixed 600 ms was not enough.
 private func waitForTheLimit(_ driver: FakeRecorder) async throws {
-    let deadline = Date().addingTimeInterval(10)
+    let deadline = Date().addingTimeInterval(60)
     while driver.stopCount == 0, Date() < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }

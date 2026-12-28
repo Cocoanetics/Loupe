@@ -26,20 +26,33 @@ struct DisplayOptionCLITests {
         ["open", "app://x"], ["reveal", "Save"], ["wait", "Save"], ["tap", "1,2"]
     ]
 
-    @Test(arguments: commands)
-    func everyTargetedCommandTakesAPositiveID(_ command: [String]) throws {
-        _ = try LoupeCommand.parseAsRoot(command + ["--display", "3"])
-        for invalid in ["0", "abc", "1.5"] {
+    /// One test rather than one per command: building the command tree is slow in a debug
+    /// build, and doing it on every thread at once starves the timed tests alongside.
+    @Test func everyTargetedCommandTakesAPositiveID() async {
+        for command in Self.commands {
+            #expect(throws: Never.self, "\(command)") {
+                _ = try LoupeCommand.parseAsRoot(command + ["--display", "3"])
+            }
+            #expect(throws: (any Error).self, "\(command)") {
+                _ = try LoupeCommand.parseAsRoot(command + ["--display", "0"])
+            }
+            await Task.yield()
+        }
+    }
+
+    @Test func onlyPositiveIntegersAreIDs() throws {
+        #expect(try DisplayOption.parse(["--display", "3"]).id == 3)
+        #expect(try DisplayOption.parse([]).id == nil)
+        for invalid in [["--display", "0"], ["--display=-1"], ["--display", "abc"], ["--display", "1.5"]] {
             do {
-                _ = try LoupeCommand.parseAsRoot(command + ["--display", invalid])
-                Issue.record("accepted --display \(invalid)")
+                _ = try DisplayOption.parse(invalid)
+                Issue.record("accepted \(invalid)")
             } catch {
-                #expect(LoupeCommand.message(for: error).contains("positive integer simctl display ID"))
+                #expect(DisplayOption.message(for: error).contains("positive integer simctl display ID"))
             }
         }
-        #expect(throws: (any Error).self) { try LoupeCommand.parseAsRoot(command + ["--display=-1"]) }
-        #expect(throws: (any Error).self) { try LoupeCommand.parseAsRoot(command + ["--display", "-1"]) }
-        #expect(throws: (any Error).self) { try LoupeCommand.parseAsRoot(command + ["--display"]) }
+        #expect(throws: (any Error).self) { try DisplayOption.parse(["--display", "-1"]) }
+        #expect(throws: (any Error).self) { try DisplayOption.parse(["--display"]) }
     }
 
     @Test func parsedIDReachesTheOptions() throws {
