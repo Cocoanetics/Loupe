@@ -184,18 +184,19 @@ private actor RecordingGate {
 /// through a fixed delay: on a loaded CI runner the watchdog task can be
 /// scheduled late, and a fixed 600 ms was not enough.
 private func waitForTheLimit(_ driver: FakeRecorder) async throws {
-    let deadline = Date().addingTimeInterval(10)
+    let deadline = Date().addingTimeInterval(60)
     while driver.stopCount == 0, Date() < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
 }
 
 /// Polls actor state with a bounded timeout; gates, rather than delays, order the test.
+/// The bound only catches a hang: a busy CI runner can hold up every task for over 10 s.
 private func waitForRecorder(_ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let deadline = ContinuousClock.now + .seconds(60)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
-        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(10))
     }
     return false
 }

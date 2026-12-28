@@ -21,6 +21,9 @@ enum SessionLauncher {
         var viewport = "1280x900"
         var scale = 2.0
         var profile: String?
+        /// The session's default simulator display. Not remembered as well: a request
+        /// that names none inherits it from the session.
+        var display: Int?
         var idleTimeout = 900.0
         /// Also make it the current target, so following commands can omit it.
         var remember = true
@@ -33,6 +36,7 @@ enum SessionLauncher {
         guard target.surface != .live else {
             throw LoupeError.failed("cannot open a session on another session")
         }
+        try Loupe.validateDisplay(request.display, for: target)
         if let existing = try? LiveSession.load(name) {
             throw LoupeError.failed(
                 "session '\(name)' is already open on \(existing.target) — close it first")
@@ -48,13 +52,9 @@ enum SessionLauncher {
     private static func spawn(_ request: Request, logURL: URL) throws -> Process {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        var args = [
-            "session", "serve", request.target.description, "--as", request.name,
-            "--viewport", request.viewport, "--scale", "\(request.scale)",
-            "--idle-timeout", "\(request.idleTimeout)"
-        ]
-        if let profile = request.profile { args += ["--profile", profile] }
-        child.arguments = args
+        child.arguments = LiveSession.serveArguments(
+            for: request.target, name: request.name, viewport: request.viewport, scale: request.scale,
+            profile: request.profile, display: request.display, idleTimeout: request.idleTimeout)
         // Log to a file rather than a Pipe: nothing here drains a pipe while
         // waiting, so once WebKit fills the 64 KB buffer the child blocks on
         // write and never finishes starting.

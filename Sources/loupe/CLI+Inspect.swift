@@ -88,6 +88,8 @@ struct AtCommand: AsyncParsableCommand {
     @Flag(help: "Emit JSON.")
     var json = false
 
+    @OptionGroup var display: DisplayOption
+
     func run() async throws {
         var space = CoordinateSpace.windowPoints
         var coordinates = point
@@ -104,7 +106,8 @@ struct AtCommand: AsyncParsableCommand {
         }
 
         let node = try await Loupe.elementAt(
-            try Target.parse(target), x: numbers[0], y: numbers[1], space: space)
+            try Target.parse(target), x: numbers[0], y: numbers[1], space: space,
+            options: Loupe.Options(display: display.id))
         guard let node else {
             print("nothing at that point")
             throw ExitCode(1)

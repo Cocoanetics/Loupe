@@ -41,15 +41,6 @@ enum HostRoute {
 
     // MARK: - Arguments
 
-    static func targetArguments(_ target: Target, _ options: Loupe.Options) -> JSONDictionary {
-        var out: JSONDictionary = [
-            "target": .string(target.description),
-            "viewport": .string("\(Int(options.viewport.width))x\(Int(options.viewport.height))")
-        ]
-        if let profile = options.profile { out["profile"] = .string(profile) }
-        return out
-    }
-
     /// The `loupe_act` argument that says what one step says.
     static func actArguments(_ action: UIAction) throws -> JSONDictionary {
         guard let arguments = LoupeHost.actArguments(action) else {
@@ -70,7 +61,7 @@ enum HostRoute {
     ) async throws -> T {
         guard shared, target.surface == .web else { return try await body(target) }
         let name = "cli-\(UUID().uuidString.prefix(8).lowercased())"
-        var arguments = targetArguments(target, options)
+        var arguments = LoupeHost.targetArguments(target, options)
         arguments["name"] = .string(name)
         _ = try await client.call("loupe_session_open", arguments)
         do {
@@ -91,7 +82,7 @@ enum HostRoute {
         var lines: [String] = []
         var image: Data?
         for action in actions {
-            var arguments = targetArguments(target, options)
+            var arguments = LoupeHost.targetArguments(target, options)
             for (key, value) in try actArguments(action) { arguments[key] = value }
             let reply = try await client.call("loupe_act", arguments)
             if !reply.text.isEmpty { lines.append(Secrets.redact(reply.text)) }
@@ -115,7 +106,7 @@ extension Capture {
             if !pending.isEmpty {
                 _ = try await HostRoute.act(client, target: scoped, options: options, actions: pending)
             }
-            var arguments = HostRoute.targetArguments(scoped, options)
+            var arguments = LoupeHost.targetArguments(scoped, options)
             arguments["fullPage"] = .bool(capture.fullPage)
             arguments["settle"] = .bool(capture.settle)
             arguments["scale"] = .double(options.scale)
@@ -136,7 +127,7 @@ extension Capture {
 
 extension Describe {
     func runOnHost(_ client: LoupeHostClient) async throws {
-        var arguments = HostRoute.targetArguments(try target.parsed(), target.options())
+        var arguments = LoupeHost.targetArguments(try target.parsed(), target.options())
         arguments["depth"] = .integer(depth)
         arguments["includeAll"] = .bool(all)
         arguments["menus"] = .bool(menus)
@@ -170,12 +161,7 @@ extension Act {
 
 extension VerbCommand {
     func runVerbOnHost(_ client: LoupeHostClient) async throws {
-        let named = targetName ?? sessionName.map { "@\($0)" }
-        let target = try CurrentTarget.resolve(named)
-        let remembered = named == nil ? CurrentTarget.load() : nil
-        let options = Loupe.Options(
-            viewport: Viewport.size(from: remembered?.viewport ?? "1280x900"),
-            profile: remembered?.profile)
+        let (target, options) = try resolved()
         let (lines, image) = try await HostRoute.act(
             client, target: target, options: options, actions: [try action()])
         lines.forEach { print($0) }
@@ -213,7 +199,7 @@ extension Record {
     /// `loupe_record` on the host. The host films and encodes; the paths it
     /// prints are on the host's disk, which for a loopback host is this one.
     func runOnHost(_ client: LoupeHostClient, target parsed: Target) async throws {
-        var arguments = HostRoute.targetArguments(parsed, target.options())
+        var arguments = LoupeHost.targetArguments(parsed, target.options())
         // As an ordered step list, so `--set … --press …` fills the form before
         // submitting it on the host exactly as it does here.
         let pending = try actions.actions()

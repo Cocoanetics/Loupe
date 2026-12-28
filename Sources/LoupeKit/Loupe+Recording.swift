@@ -53,6 +53,7 @@ extension Loupe {
             throw LoupeError.unsupported(
                 "recording works on sim:, mac: and @session targets — web: is not implemented yet")
         }
+        try validateRecording(target, options: options)
         var record = record
         record.pinStatusBar = record.pinStatusBar || pinStatusBar
         return try await withDriver(target, options: options) { driver in
@@ -87,6 +88,7 @@ extension Loupe {
         guard let recorder = driver as? any RecordingDriver else {
             throw LoupeError.unsupported("\(driver.targetDescription) cannot be recorded")
         }
+        try validateRecording(on: driver)
         // A driver that crops while filming gets the region itself and resolves it
         // against its own coordinate space (a window, for mac:).
         if recorder.cropsRegionAtSource {

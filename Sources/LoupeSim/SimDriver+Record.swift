@@ -2,9 +2,16 @@ import Foundation
 import LoupeCore
 
 extension SimDriver: RecordingDriver {
+    /// `simctl io recordVideo` takes no display, so an explicit one cannot be honored.
+    public static func recordingRefusal(_ display: Int) -> LoupeError {
+        .unsupported("recording cannot select simulator display \(display) — record without a display, "
+                     + "from a session opened without one")
+    }
+
     public func startRecording(to url: URL, options: RecordOptions) async throws
         -> any RecordingHandle {
         return try await withOperation {
+            if let display = explicitDisplayID { throw Self.recordingRefusal(display) }
             let ready = try await ensureReady()
             try? FileManager.default.removeItem(at: url)
             // Pinned here, in the driver, so every way of recording — one-shot,

@@ -118,6 +118,9 @@ public actor LoupeMCPServer {
     /// - Parameter viewport: Web viewport as `WxH` CSS pixels, default `1280x900`.
     /// - Parameter scale: Web backing scale, default 2.0.
     /// - Parameter profile: Named persistent web profile, so logins survive between calls.
+    /// - Parameter display: Simulator only: a positive simctl display ID. Omit for whichever
+    ///   display is lit, or an `@session`'s own default. An inactive display can be captured,
+    ///   though not described or acted on. An unknown ID fails and lists the available ones.
     @MCPTool(readOnlyHint: true)
     public func loupe_capture(
         target: String,
@@ -127,7 +130,8 @@ public actor LoupeMCPServer {
         regionUnits: String? = nil,
         viewport: String? = nil,
         scale: Double? = nil,
-        profile: String? = nil
+        profile: String? = nil,
+        display: Int? = nil
     ) async throws -> MCPImage {
         let wanted = captureOptions(fullPage: fullPage, settle: settle, region: region)
         let pixels = try Self.regionUnits(regionUnits) == .pixels
@@ -135,7 +139,7 @@ public actor LoupeMCPServer {
         if pixels { whole.region = nil }
         let shot = try await Loupe.capture(
             try Target.parse(target),
-            options: options(viewport: viewport, scale: scale, profile: profile),
+            options: try options(viewport: viewport, scale: scale, profile: profile, display: display),
             capture: whole)
         guard pixels, let crop = wanted.region else { return try image(shot.png) }
         return try image(try returnedPixels(of: shot.png, crop: crop))
@@ -173,6 +177,8 @@ public actor LoupeMCPServer {
     ///   about four times the bytes to say the same thing.
     /// - Parameter viewport: Web viewport as `WxH`.
     /// - Parameter profile: Named persistent web profile.
+    /// - Parameter display: Simulator only: a simctl display ID, as in `loupe_capture`. Refused
+    ///   on an inactive display and on a device with several.
     /// - Returns: The indented outline, or a JSON array of element trees.
     @MCPTool(readOnlyHint: true)
     public func loupe_describe(
@@ -185,7 +191,8 @@ public actor LoupeMCPServer {
         actions: Bool? = nil,
         format: String? = nil,
         viewport: String? = nil,
-        profile: String? = nil
+        profile: String? = nil,
+        display: Int? = nil
     ) async throws -> String {
         let parsed = try Target.parse(target)
         let describe = DescribeOptions(
@@ -194,7 +201,7 @@ public actor LoupeMCPServer {
             // "no match" for an element that exists and is one call away.
             scope: ((menus ?? false) || filter != nil) ? .all : .primary, root: at)
         let nodes = try await Loupe.describe(
-            parsed, options: options(viewport: viewport, scale: nil, profile: profile),
+            parsed, options: try options(viewport: viewport, scale: nil, profile: profile, display: display),
             describe: describe)
         // A field's value can hold an interpolated secret; scrub before it reaches
         // the transcript.
@@ -263,6 +270,9 @@ public actor LoupeMCPServer {
     /// - Parameter scroll: `dx,dy`.
     /// - Parameter open: A URL or deep link to open in the target.
     /// - Parameter launch: An app to launch — bundle id, app name, or `.app` path.
+    /// - Parameter display: Simulator only: a simctl display ID, as in `loupe_capture`, for the
+    ///   steps and the screenshot alike. Input is refused, with nothing delivered, on an
+    ///   inactive display and on a device with several.
     @MCPTool
     public func loupe_act(
         target: String,
@@ -279,7 +289,8 @@ public actor LoupeMCPServer {
         open: String? = nil,
         launch: String? = nil,
         viewport: String? = nil,
-        profile: String? = nil
+        profile: String? = nil,
+        display: Int? = nil
     ) async throws -> MCPImage {
         let pending = try ActionRequest(
             press: press, setValue: setValue, showMenu: showMenu, click: click,
@@ -295,7 +306,7 @@ public actor LoupeMCPServer {
         let (_, shot) = try await Loupe.act(
             try Target.parse(target),
             actions: pending,
-            options: options(viewport: viewport, scale: nil, profile: profile),
+            options: try options(viewport: viewport, scale: nil, profile: profile, display: display),
             captureAfter: .default)
         guard let shot else { throw LoupeError.failed("actions ran but no screenshot was produced") }
         return try image(shot.png)
@@ -315,7 +326,8 @@ public actor LoupeMCPServer {
     /// The call is bounded: it ends after the steps plus a half-second tail, at
     /// `duration`, or when `until` shows up (30 s at most), and never runs past
     /// 120 s. Give at least one of the three; there is no Ctrl-C here.
-    /// - Parameter target: `sim:booted`, `mac:Notes` or `@session`. Web pages cannot be recorded.
+    /// - Parameter target: `sim:booted`, `mac:Notes` or `@session`. Web pages cannot be recorded,
+    ///   nor can a session opened with a `display`.
     /// - Parameter out: Where to write the video. Relative paths resolve against the
     ///   run's directory; omit for a timestamped file in its evidence directory. A
     ///   `.gif` name asks for the GIF alone.
@@ -404,7 +416,7 @@ public actor LoupeMCPServer {
         }
         let limit = files.appStore ? AppStorePreview.maxDuration : RecordOptions.hardLimit
         let pin = files.appStore
-        let surface = options(viewport: nil, scale: nil, profile: nil)
+        let surface = try options(viewport: nil, scale: nil, profile: nil)
         let product = try await RecordingPipeline.produce(files) { raw in
             try await Loupe.record(
                 parsed, to: raw, options: surface, record: RecordOptions(maxDuration: limit), region: kept,
@@ -456,6 +468,8 @@ public actor LoupeMCPServer {
     /// - Parameter target: What a bare `XCUIApplication()` refers to, e.g. `mac:MyApp`.
     /// - Parameter viewport: Web viewport as `WxH` CSS pixels, default `1280x900`.
     /// - Parameter profile: Named persistent web profile, so logins survive between runs.
+    /// - Parameter display: Simulator only: a simctl display ID, as in `loupe_capture`, for
+    ///   every app the script opens.
     /// - Parameter screenshots: Directory for screenshots the script attaches.
     /// - Parameter timeout: Seconds before the run is abandoned. Default 120.
     /// - Returns: JSON with `status` (passed/skipped/failed), `output`, `issues`,
@@ -468,6 +482,7 @@ public actor LoupeMCPServer {
         target: String? = nil,
         viewport: String? = nil,
         profile: String? = nil,
+        display: Int? = nil,
         screenshots: String? = nil,
         timeout: Double? = nil
     ) async throws -> String {
@@ -477,7 +492,7 @@ public actor LoupeMCPServer {
                 source: script.text,
                 fileName: script.name,
                 defaultTarget: try target.map { try Target.parse($0) },
-                options: options(viewport: viewport, scale: nil, profile: profile),
+                options: try options(viewport: viewport, scale: nil, profile: profile, display: display),
                 attachmentDirectory: Self.directory(screenshots)),
             // A flow that waits on a screen which never appears would otherwise
             // hang the caller indefinitely, and an agent has no console to
@@ -497,7 +512,7 @@ public actor LoupeMCPServer {
         let (results, _) = try await Loupe.act(
             try Target.parse(target),
             actions: [.evaluate(javascript)],
-            options: options(viewport: viewport, scale: nil, profile: profile))
+            options: try options(viewport: viewport, scale: nil, profile: profile))
         return Secrets.redact(results.first?.payload ?? results.first?.message ?? "")
     }
 
@@ -511,6 +526,8 @@ public actor LoupeMCPServer {
     /// - Parameter target: What to capture.
     /// - Parameter open: Optionally navigate/deep-link here first.
     /// - Parameter press: Optionally activate this element first, to reach the affected screen.
+    /// - Parameter display: Simulator only: a simctl display ID, as in `loupe_capture`. An
+    ///   `loupe_after` that names no target reuses it.
     @MCPTool
     public func loupe_before(
         session: String,
@@ -520,12 +537,13 @@ public actor LoupeMCPServer {
         fullPage: Bool? = nil,
         region: String? = nil,
         viewport: String? = nil,
-        profile: String? = nil
+        profile: String? = nil,
+        display: Int? = nil
     ) async throws -> MCPImage {
         let (shot, _) = try await Loupe.before(
             session: session,
             target: try Target.parse(target),
-            options: options(viewport: viewport, scale: nil, profile: profile),
+            options: try options(viewport: viewport, scale: nil, profile: profile, display: display),
             capture: captureOptions(fullPage: fullPage, settle: true, region: region),
             actions: try ActionRequest(press: press, open: open).actions())
         return try image(shot.png)
@@ -550,6 +568,8 @@ public actor LoupeMCPServer {
     /// - Parameter target: Omit to reuse the target recorded with `before`.
     /// - Parameter open: Optionally navigate/deep-link here first.
     /// - Parameter press: Optionally activate this element first.
+    /// - Parameter display: Simulator only: a simctl display ID, as in `loupe_capture`. Omit
+    ///   along with `target` to reuse the one recorded with `before`.
     @MCPTool
     public func loupe_after(
         session: String,
@@ -559,12 +579,13 @@ public actor LoupeMCPServer {
         fullPage: Bool? = nil,
         region: String? = nil,
         viewport: String? = nil,
-        profile: String? = nil
+        profile: String? = nil,
+        display: Int? = nil
     ) async throws -> MCPImage {
         let outcome = try await Loupe.after(
             session: session,
             target: try target.map { try Target.parse($0) },
-            options: options(viewport: viewport, scale: nil, profile: profile),
+            options: try options(viewport: viewport, scale: nil, profile: profile, display: display),
             capture: captureOptions(fullPage: fullPage, settle: true, region: region),
             actions: try ActionRequest(press: press, open: open).actions())
         guard outcome.report.isDifferent else {
@@ -633,11 +654,13 @@ public actor LoupeMCPServer {
     /// - Parameter name: What to call it. Later calls use `@name` as their target.
     /// - Parameter viewport: Web viewport as `WxH`.
     /// - Parameter profile: Named persistent web profile, so cookies outlive even the session.
+    /// - Parameter display: Simulator only: the simctl display ID later calls use unless they
+    ///   name another. Such a session cannot be recorded.
     @MCPTool
     public func loupe_session_open(
-        target: String, name: String, viewport: String? = nil, profile: String? = nil
+        target: String, name: String, viewport: String? = nil, profile: String? = nil, display: Int? = nil
     ) async throws -> String {
-        try await openSession(target: target, name: name, viewport: viewport, profile: profile)
+        try await openSession(target: target, name: name, viewport: viewport, profile: profile, display: display)
     }
 
     /// List the live sessions you can address as `@name`.

@@ -64,6 +64,24 @@ observer and independent target membership proof are prerequisites for any futur
 multi-display authorization. Never promote `single-display` to `verified` in a
 public forwarding layer.
 
+## Selection through the public surfaces (#98)
+
+One selector per invocation, a positive simctl ID, travels in `Loupe.Options.display`;
+`CaptureOptions` and `DescribeOptions` carry none, so the two cannot disagree. Nil
+means the session's default, then the lit display. `Loupe.withDriver` holds
+`SimDriver.withOperation(displayID:)` around preparation, actions and capture.
+
+A live session stamps the selector on each capture, describe, act and record-start
+request. The server wraps the entire request in one operation. `act` accepts
+`actions` plus `capture`, and `capture` accepts `describe`, so an action with its
+picture, or a picture with its tree, is one request under one selection. The single
+`action` form still works. A request's override never changes the session's default.
+
+`CaptureResultWire.simulatorContext` is optional. A payload without it decodes to nil,
+which authorizes no input. No CLI or MCP argument accepts an expected context.
+Recording refuses an explicit selection, requested or inherited, before the crop's
+capture and before the device is prepared.
+
 ## Verification boundaries
 
 Package tests compile the actual runner reference and context policy through the

@@ -96,6 +96,23 @@ struct SessionServerCancellationTests {
         #expect(!watchdog.fired, "cancelling the response required a forced socket shutdown")
     }
 
+    @Test func aDisconnectedClientFailsItsResponseWithoutASignal() async throws {
+        let sockets = try SessionSocketPair()
+        defer { close(sockets.first) }
+        // As accepted in production, where nothing has suppressed the signal yet.
+        var option: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        #expect(setsockopt(sockets.first, SOL_SOCKET, SO_NOSIGPIPE, &option, size) == 0)
+        try LiveSessionServer.writeResponse(Data("ok".utf8), to: sockets.first)
+        #expect(getsockopt(sockets.first, SOL_SOCKET, SO_NOSIGPIPE, &option, &size) == 0)
+        // Required, not expected: without it the write below kills the test process.
+        try #require(option != 0)
+        close(sockets.second)
+        #expect(throws: LoupeError.self) {
+            try LiveSessionServer.writeResponse(Data("ok".utf8), to: sockets.first)
+        }
+    }
+
     private static func waitForTimeout(on descriptor: Int32, option: Int32) async -> Bool {
         await offPool {
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))

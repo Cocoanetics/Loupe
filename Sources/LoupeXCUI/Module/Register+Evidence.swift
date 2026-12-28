@@ -25,9 +25,11 @@ extension XCUIModule {
             let app = try Boxing.app(receiver, "captureBefore(named:)")
             let name = try Boxing.string(args.first ?? .void, "captureBefore(named:)")
             do {
-                let capture = try await app.driver().capture(.default)
+                let driver = try await app.driver()
+                let capture = try await driver.capture(.default)
                 try store.recordBefore(
-                    name: name, capture: capture, target: app.target.description)
+                    name: name, capture: capture, target: app.target.description,
+                    display: Loupe.explicitDisplay(of: driver))
                 return .string(store.beforeURL(name).path)
             } catch { throw Boxing.runtimeError(error) }
         }

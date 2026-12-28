@@ -15,14 +15,18 @@ extension LoupeMCPServer {
     /// Surface options from the loose strings a tool call carries. A mistyped
     /// `WxH` viewport falls back to the default rather than failing the call: it
     /// only affects web targets, and an agent that gets it wrong while capturing a
-    /// Mac window should still get its screenshot.
-    func options(viewport: String?, scale: Double?, profile: String?) -> Loupe.Options {
+    /// Mac window should still get its screenshot. A display out of range is refused:
+    /// falling back to another one would show the wrong screen.
+    func options(
+        viewport: String?, scale: Double?, profile: String?, display: Int? = nil
+    ) throws -> Loupe.Options {
+        try Loupe.validateDisplay(display)
         var size = CGSize(width: 1280, height: 900)
         if let viewport {
             let parts = viewport.lowercased().split(separator: "x").compactMap { Double($0) }
             if parts.count == 2 { size = CGSize(width: parts[0], height: parts[1]) }
         }
-        return Loupe.Options(viewport: size, scale: scale ?? 2.0, profile: profile)
+        return Loupe.Options(viewport: size, scale: scale ?? 2.0, profile: profile, display: display)
     }
 
     /// A malformed `region` is dropped rather than rejected, for the same reason
@@ -72,24 +76,22 @@ extension LoupeMCPServer {
     /// failure to start is reported rather than showing up later as a target that
     /// does not exist.
     func openSession(
-        target: String, name: String, viewport: String?, profile: String?
+        target: String, name: String, viewport: String?, profile: String?, display: Int? = nil
     ) async throws -> String {
         let parsed = try Target.parse(target)
         guard parsed.surface != .live else {
             throw LoupeError.failed("cannot open a session on another session")
         }
+        try Loupe.validateDisplay(display, for: parsed)
         if let existing = try? LiveSession.load(name) {
             throw LoupeError.failed(
                 "session '\(name)' is already open on \(existing.target) — close it first, "
                     + "or use @\(name) as your target")
         }
-        var args = ["session", "serve", parsed.description, "--as", name]
-        if let viewport { args += ["--viewport", viewport] }
-        if let profile { args += ["--profile", profile] }
-
         let child = Process()
         child.executableURL = URL(fileURLWithPath: Self.executablePath())
-        child.arguments = args
+        child.arguments = LiveSession.serveArguments(
+            for: parsed, name: name, viewport: viewport, profile: profile, display: display)
         // A pipe nobody drains deadlocks the child once WebKit fills it.
         let logURL = LiveSession.registryRoot.appendingPathComponent("\(name).log")
         try FileManager.default.createDirectory(

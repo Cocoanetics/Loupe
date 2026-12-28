@@ -329,6 +329,39 @@ of the host's downscaled image, which is also what it writes. Run locally, the
 CLI notes the crop it applied in both points and pixels; over `LOUPE_HOST` that
 note does not come back.
 
+### Simulator displays
+
+Some simulators have more than one display; a foldable has one per posture. By default Loupe
+uses the display that is lit, and asks again before every picture, so a capture
+follows the device as it folds. To name one yourself, pass its `simctl` ID, a
+positive integer:
+
+```bash
+loupe capture "sim:iPhone Duo" --display 3
+```
+
+Over MCP the parameter is `display`, on `loupe_capture`, `loupe_describe`,
+`loupe_act`, `loupe_before`, `loupe_after`, `loupe_script` and
+`loupe_session_open`. It holds for the whole call: steps, the capture after them,
+and every app a script opens.
+
+- **An unlit display can be photographed, and nothing more.** `describe`,
+  `--annotate`, `at`, `sim geometry` and all input are refused on an inactive
+  display, and on any device with several displays, because nothing public proves
+  which one an app's window is on. No touch is delivered.
+- **An unknown ID** fails, naming the simulator and the IDs it has.
+- **A session** opened with `--display` uses it for every request. A command that
+  names another display gets that one for itself alone; the session's default stays.
+- **`loupe use … --display`** is remembered with the target and applies only while
+  the target is omitted. `after` likewise reuses the display recorded with `before`
+  only when it also reuses the target.
+- **Recording cannot select a display**, since `simctl` films without one. A
+  display that is asked for, remembered or set by the session is refused before
+  anything is captured.
+- **`mac:` and web targets** refuse the option.
+- **A session or `LOUPE_HOST` from an older Loupe** that cannot select a display is
+  refused before it captures or touches anything, rather than left to use another one.
+
 ### Clicking by coordinate
 
 Sometimes you have a point rather than an element. `click:` still goes through

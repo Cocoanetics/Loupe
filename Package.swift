@@ -62,6 +62,6 @@ let package = Package(
 				.product(name: "ArgumentParser", package: "swift-argument-parser"),
 			]),
 
-		.testTarget(name: "LoupeTests", dependencies: ["LoupeKit", "LoupeXCUI", "LoupeMCP", "LoupeMedia", "LoupeMac"]),
+		.testTarget(name: "LoupeTests", dependencies: ["LoupeKit", "LoupeXCUI", "LoupeMCP", "LoupeMedia", "LoupeMac", "loupe"]),
 	]
 )

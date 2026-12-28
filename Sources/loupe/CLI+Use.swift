@@ -34,6 +34,8 @@ struct Use: AsyncParsableCommand {
     @Option(help: "Named persistent web profile, remembered with the target.")
     var profile: String?
 
+    @OptionGroup var display: DisplayOption
+
     @Flag(
         name: .customLong("session"),
         help: """
@@ -48,6 +50,16 @@ struct Use: AsyncParsableCommand {
 
     @Flag(help: "Forget the remembered target.")
     var clear = false
+
+    func validate() throws {
+        guard let id = display.id, !clear else { return }
+        guard let target else { throw ValidationError("--display is remembered with a target — name one.") }
+        do {
+            try Loupe.validateDisplay(id, for: try Target.parse(target))
+        } catch {
+            throw ValidationError(error.localizedDescription)
+        }
+    }
 
     func run() async throws {
         if clear {
@@ -64,6 +76,7 @@ struct Use: AsyncParsableCommand {
             var line = current.target
             if let viewport = current.viewport { line += "  viewport \(viewport)" }
             if let profile = current.profile { line += "  profile \(profile)" }
+            if let display = current.display { line += "  display \(display)" }
             print(line)
             return
         }
@@ -74,7 +87,8 @@ struct Use: AsyncParsableCommand {
 
         guard asSession else {
             try CurrentTarget.save(
-                CurrentTarget(target: parsed.description, viewport: viewport, profile: profile))
+                CurrentTarget(
+                    target: parsed.description, viewport: viewport, profile: profile, display: display.id))
             print(parsed.description)
             return
         }
@@ -85,13 +99,19 @@ struct Use: AsyncParsableCommand {
         // Name it after the target so `loupe session list` stays readable, and so
         // running `use --session` twice on the same target is idempotent.
         let name = sessionAlias ?? LiveSession.suggestedName(for: parsed)
-        if (try? LiveSession.load(name)) == nil {
+        let existing = try? LiveSession.load(name)
+        if existing == nil {
             try await SessionLauncher.open(
                 SessionLauncher.Request(
-                    target: parsed, name: name, viewport: viewport ?? "1280x900", profile: profile))
+                    target: parsed, name: name, viewport: viewport ?? "1280x900", profile: profile,
+                    display: display.id))
         } else {
+            // Already open, perhaps on another display: remember what was asked for,
+            // unless the session does that by itself.
             try CurrentTarget.save(
-                CurrentTarget(target: "@\(name)", viewport: viewport, profile: profile))
+                CurrentTarget(
+                    target: "@\(name)", viewport: viewport, profile: profile,
+                    display: display.id == existing?.display ? nil : display.id))
             print("@\(name)")
         }
     }

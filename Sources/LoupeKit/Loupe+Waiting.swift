@@ -36,10 +36,17 @@ extension Loupe {
         let options = DescribeOptions(maxDepth: 32, interestingOnly: false)
         var seenButDisabled: [String: UINode] = [:]
         var attempts = 0
+        var unreadable: (any Error)?
 
         while true {
             attempts += 1
-            let roots = (try? await driver.describe(options)) ?? []
+            var roots: [UINode] = []
+            do {
+                roots = try await driver.describe(options)
+                unreadable = nil
+            } catch {
+                unreadable = error
+            }
             let all = roots.flatMap { $0.flattened() }
 
             // Failures are checked first and win ties: when a screen shows both a
@@ -55,6 +62,12 @@ extension Loupe {
             try await Task.sleep(for: .milliseconds(250))
         }
 
+        // "Never appeared" would be wrong about a screen nothing could read, such as
+        // an inactive simulator display.
+        if let unreadable {
+            throw LoupeError.timeout(
+                "could not read the screen within \(Int(timeout))s: \(unreadable.localizedDescription)")
+        }
         throw timedOut(
             nodes: nodes, failIf: failIf, gone: gone, timeout: timeout,
             seenButDisabled: seenButDisabled)

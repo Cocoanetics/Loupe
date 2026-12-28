@@ -47,16 +47,20 @@ public struct ScriptRunner: Sendable {
     public var defaultTarget: Target?
     /// Where `screenshot().attach(named:)` images are written.
     public var attachmentDirectory: URL?
+    /// See ``ScriptRequest/defaultTargetDisplay``.
+    public var defaultTargetDisplay: Int?
     var driverFactory: XCUISession.DriverFactory = XCUISession.makeDriver
 
     public init(
         options: Loupe.Options = .default,
         defaultTarget: Target? = nil,
-        attachmentDirectory: URL? = nil
+        attachmentDirectory: URL? = nil,
+        defaultTargetDisplay: Int? = nil
     ) {
         self.options = options
         self.defaultTarget = defaultTarget
         self.attachmentDirectory = attachmentDirectory
+        self.defaultTargetDisplay = defaultTargetDisplay
     }
 
     public func run(
@@ -67,7 +71,11 @@ public struct ScriptRunner: Sendable {
     ) async -> Outcome {
         let started = Date()
         let work = Deadline.WorkScope()
-        let session = XCUISession(options: options, driverFactory: driverFactory, workScope: work)
+        let displayDefault = defaultTarget.flatMap { target in
+            defaultTargetDisplay.map { (target: target.description, display: $0) }
+        }
+        let session = XCUISession(
+            options: options, driverFactory: driverFactory, workScope: work, displayDefault: displayDefault)
         var outcome = await work.run(cleanup: { await session.shutdown() }, {
             await evaluate(source: source, fileName: fileName, session: session,
                            output: output, errorOutput: errorOutput)

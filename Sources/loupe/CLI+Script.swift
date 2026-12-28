@@ -54,6 +54,8 @@ struct ScriptCommand: AsyncParsableCommand {
     @Option(help: "Give up after this many seconds. Unlimited by default.")
     var timeout: Double?
 
+    @OptionGroup var display: DisplayOption
+
     @Flag(help: "List where this surface differs from Apple's XCUITest, and exit.")
     var divergences = false
 
@@ -96,10 +98,13 @@ struct ScriptCommand: AsyncParsableCommand {
                 // An explicit --viewport wins over the remembered one; the
                 // other way round silently ignores what was just asked for.
                 viewport: Viewport.size(from: explicitViewport ?? remembered?.viewport ?? viewport),
-                profile: profile ?? remembered?.profile),
+                profile: profile ?? remembered?.profile,
+                display: display.id),
             attachmentDirectory: screenshots.map {
                 URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
-            })
+            },
+            // Remembered with the target, so not for other apps the script names.
+            defaultTargetDisplay: remembered?.display)
 
         // The same call the MCP tool makes. `echo` is the only difference: at a
         // terminal a script's prints should appear as they happen rather than

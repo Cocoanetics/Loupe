@@ -20,10 +20,15 @@ public struct ComparisonSession: Codable, Sendable {
     public var afterAt: Date?
     public var scale: Double
     public var notes: [String]
+    /// The simulator display asked for with `before`, reused by an `after` that
+    /// names neither a target nor a display. Nil means automatic.
+    public var display: Int?
+    /// The simulator display the "before" picture actually shows, where known.
+    public var beforeDisplayID: Int?
 
     public init(
         name: String, target: String, resolved: String? = nil, beforeAt: Date? = nil,
-        afterAt: Date? = nil, scale: Double = 1, notes: [String] = []
+        afterAt: Date? = nil, scale: Double = 1, notes: [String] = [], display: Int? = nil
     ) {
         self.name = name
         self.target = target
@@ -32,6 +37,7 @@ public struct ComparisonSession: Codable, Sendable {
         self.afterAt = afterAt
         self.scale = scale
         self.notes = notes
+        self.display = display
     }
 }
 
@@ -118,8 +124,9 @@ public struct ComparisonStore: Sendable {
     /// Record the "before" side.
     /// - Parameter target: the target string as the caller wrote it, so `after`
     ///   can re-resolve it in a later process.
+    /// - Parameter display: the simulator display the caller asked for, if any.
     @discardableResult
-    public func recordBefore(name: String, capture: Capture, target: String) throws
+    public func recordBefore(name: String, capture: Capture, target: String, display: Int? = nil) throws
         -> ComparisonSession {
         try FileManager.default.createDirectory(at: dir(name), withIntermediateDirectories: true)
         try capture.png.write(to: beforeURL(name), options: .atomic)
@@ -135,6 +142,8 @@ public struct ComparisonStore: Sendable {
         session.afterAt = nil
         session.scale = capture.scale
         session.notes = capture.notes
+        session.display = display
+        session.beforeDisplayID = capture.simulatorContext?.displayID
         try save(session)
         return session
     }
@@ -153,6 +162,11 @@ public struct ComparisonStore: Sendable {
         try capture.png.write(to: afterURL(name), options: .atomic)
         session.afterAt = capture.timestamp
         session.resolved = capture.target
+        if let earlier = session.beforeDisplayID, let later = capture.simulatorContext?.displayID,
+            earlier != later {
+            let note = "before shows simulator display \(earlier), after shows display \(later)"
+            if !session.notes.contains(note) { session.notes.append(note) }
+        }
 
         let beforeData = try Data(contentsOf: beforeURL(name))
         let report = try ImageOps.diff(

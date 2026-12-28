@@ -32,6 +32,7 @@ struct Session: AsyncParsableCommand {
         @Option(help: "Web viewport as WxH.") var viewport: String = "1280x900"
         @Option(help: "Web backing scale.") var scale: Double = 2.0
         @Option(help: "Named persistent web profile.") var profile: String?
+        @OptionGroup var display: DisplayOption
         @Option(help: "Exit after this many idle seconds. 0 disables.")
         var idleTimeout: Double = 900
 
@@ -47,7 +48,7 @@ struct Session: AsyncParsableCommand {
             try await SessionLauncher.open(
                 SessionLauncher.Request(
                     target: try Target.parse(target), name: name, viewport: viewport, scale: scale,
-                    profile: profile, idleTimeout: idleTimeout, remember: use))
+                    profile: profile, display: display.id, idleTimeout: idleTimeout, remember: use))
         }
     }
 
@@ -65,7 +66,8 @@ struct Session: AsyncParsableCommand {
             formatter.dateFormat = "HH:mm"
             for session in sessions {
                 let since = formatter.string(from: session.startedAt)
-                print("@\(session.name)  \(session.target)  pid \(session.pid)  since \(since)")
+                let display = session.display.map { "  display \($0)" } ?? ""
+                print("@\(session.name)  \(session.target)\(display)  pid \(session.pid)  since \(since)")
             }
         }
     }
@@ -101,13 +103,18 @@ struct Session: AsyncParsableCommand {
         @Option var scale: Double = 2.0
         @Option var profile: String?
         @Option var idleTimeout: Double = 900
+        @OptionGroup var display: DisplayOption
+
+        var options: Loupe.Options {
+            Loupe.Options(
+                viewport: Viewport.size(from: viewport), scale: scale, profile: profile, display: display.id)
+        }
 
         func run() async throws {
-            let size = Viewport.size(from: viewport)
             let server = LiveSessionServer(
                 name: name,
                 target: try Target.parse(target),
-                options: Loupe.Options(viewport: size, scale: scale, profile: profile),
+                options: options,
                 idleTimeout: idleTimeout)
             try await server.run()
         }
